@@ -74,5 +74,5 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
  }
  function get(id){const j=jobs.get(id);if(!j)throw Error('Операция не найдена.');return {...j};}
  function registrationIds(project,destination){const norm=p=>w.normalize(p).replace(/[\\]+$/,'').toLowerCase();return [...jobs.values()].filter(j=>j.state==='succeeded'&&j.project===project&&norm(j.destination)===norm(destination)&&j.applicationId).map(j=>j.applicationId);}
- return {start,get,registrationIds};
+ return {start,get,registrationIds,isBusy:()=>busy};
 }

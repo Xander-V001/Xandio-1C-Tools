@@ -25,3 +25,14 @@ async function wait(m,j){for(let i=0;i<200&&j.state==='running';i++){await new P
 test('preflight Git commit before receive, one retry only on known dirty refusal',async()=>{const {m,seq}=fixture({dirtyRefusal:true});const j=await wait(m,await m.start('salary55'));assert.equal(j.state,'succeeded',j.message);assert.equal(j.commits.length,2);assert.equal(seq.filter(x=>x==='receive_changes').length,2);assert(seq.indexOf('git')<seq.indexOf('receive_changes'));});
 test('other failures and unknown submit outcome do not trigger retry',async()=>{for(const opts of [{otherFailure:true},{uncertain:true}]){const {m,seq}=fixture(opts);const j=await wait(m,await m.start('salary55'));assert.equal(j.state,opts.uncertain?'uncertain':'failed');assert.equal(seq.filter(x=>x==='receive_changes').length,1);assert.equal(seq.filter(x=>x==='git').length,1);}});
 test('commit failure prevents receive',async()=>{const {m,seq}=fixture({commitFailure:true});assert.equal((await wait(m,await m.start('salary55'))).state,'failed');assert.equal(seq.includes('receive_changes'),false);});
+
+test('Git root canonicalization permits equivalent Windows junction but refuses nested directory',async()=>repoTest(async(r,g)=>{
+ const parent=await fs.mkdtemp(path.join(os.tmpdir(),'xandio-git-alias-')),link=path.join(parent,'alias');
+ try{
+  await fs.symlink(r,link,'junction');
+  const c=createGitCommitter();
+  assert.equal((await c.clean(link,'master')).committed,false);
+  const nested=path.join(r,'nested');await fs.mkdir(nested);
+  await assert.rejects(c.clean(nested,'master'),/Корень Git/);
+ }finally{await fs.unlink(link).catch(()=>{});await fs.rm(parent,{recursive:true,force:true});}
+}));

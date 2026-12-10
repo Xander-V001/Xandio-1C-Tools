@@ -1,5 +1,7 @@
 
 import http from 'node:http';
+import {createPreparation} from './preparation.js';
+import {getPlatforms} from './user-options.js';
 import {loadConfig,saveConfig,configuredProjects} from './environment.js';
 import {suggestPaths} from './copy.js';
 import {edtCall} from './edt-register.js';
@@ -59,12 +61,26 @@ const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,config.edtPort);
 const edtRegistrar=createEdtRegistrar({status,call:callEdt});
 const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,config.storagePort),gitClean:createGitCommitter({gitExe:config.gitExe}).clean});
 const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
+let manualInFlight=false;
+const manualBusy=()=>manualInFlight||copies.isBusy()||registrar.isBusy()||edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy();
+const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,manualBusy});
+const mutations=new Set(['/launch','/copy/start','/launcher/register','/edt-registration/start','/storage/start','/storage/resume','/database-update/start','/database-update/resume','/configuration']);
 async function body(req){let t='';for await(const chunk of req){t+=chunk;if(t.length>32768)throw Error('Request too large')}return JSON.parse(t||'{}')}
 const server=http.createServer(async(req,res)=>{
+ let manualLock=false;
  const send=(code,v)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(v))};
  if(req.headers.authorization!=='Bearer '+token)return send(401,{error:'unauthorized'});
  try{
  const url=new URL(req.url,'http://127.0.0.1');
+ if(req.method==='POST'&&mutations.has(url.pathname)){
+  if(preparation.isBusy()||manualInFlight)return send(409,{error:'Другая операция уже выполняется.'});
+  if(!url.pathname.endsWith('/resume')&&manualBusy())return send(409,{error:'Сначала завершите текущую операцию или проверьте её результат.'});
+  manualInFlight=true;manualLock=true;
+ }
+ if(req.method==='POST'&&url.pathname==='/preparation/start')return send(200,await preparation.start(await body(req)));
+ if(req.method==='GET'&&url.pathname==='/preparation/latest')return send(200,{job:preparation.latest()});
+ if(req.method==='GET'&&url.pathname.startsWith('/preparation/job/'))return send(200,preparation.get(url.pathname.slice('/preparation/job/'.length)));
+
  if(req.method==='GET'&&url.pathname==='/health')return send(200,{ok:true});
  if(req.method==='GET'&&url.pathname==='/configuration')return send(200,{saved:loadConfig(),active:config});
  if(req.method==='POST'&&url.pathname==='/configuration')return send(200,{saved:await saveConfig(await body(req)),reloadRequired:true});
@@ -92,6 +108,6 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='POST'&&url.pathname==='/database-update/resume')return send(200,await updates.resume((await body(req)).id));
  if(req.method==='GET'&&url.pathname.startsWith('/database-update/job/'))return send(200,updates.get(url.pathname.slice('/database-update/job/'.length)));
  return send(404,{error:'not found'});
- }catch(e){send(500,{error:e.message});}
+ }catch(e){send(500,{error:e.message});}finally{if(manualLock)manualInFlight=false;}
 });
 server.listen(port,'127.0.0.1');

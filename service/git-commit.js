@@ -13,7 +13,8 @@ export function createGitCommitter({gitExe='C:\\Program Files\\Git\\cmd\\git.exe
  }
  async function identity(repo,branch){
   const root=(await git(repo,['rev-parse','--show-toplevel'])).trim();
-  if(norm(root)!==norm(repo))throw Error('Корень Git не совпадает с выбранным проектом.');
+  const [canonicalRoot,canonicalRepo]=await Promise.all([fs.realpath(root),fs.realpath(repo)]);
+  if(norm(canonicalRoot)!==norm(canonicalRepo))throw Error('Корень Git не совпадает с выбранным проектом.');
   const current=(await git(repo,['branch','--show-current'])).trim();
   if(!current||current!==branch)throw Error('Ветка Git изменилась или HEAD отсоединён.');
   const head=(await git(repo,['rev-parse','--verify','HEAD'])).trim();

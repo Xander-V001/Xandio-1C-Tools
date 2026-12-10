@@ -27,7 +27,7 @@ export function parse(bytes){
 function maxOrder(records,key){
  let max=0;for(const {fields} of records){if(fields[key]===undefined)continue;const v=Number(fields[key]);if(!Number.isFinite(v))throw Error('Неизвестный формат '+key);if(v>max)max=v;}return max;
 }
-export function planRegistration(bytes,{name,destination,platform}){
+export function planRegistration(bytes,{name,destination,platform,arrange=false,registrationId,applicationId}){
  if(typeof name!=='string'||!name.trim()||name.length>200||/[\r\n[\]\x00-\x1f]/.test(name))throw Error('Укажите корректное название базы (до 200 символов).');
  name=name.trim();
  if(platform!==undefined&&platform!==''&&(typeof platform!=='string'||!/^8\.\d+\.\d+\.\d+$/.test(platform)))throw Error('Некорректная версия платформы.');
@@ -38,11 +38,31 @@ export function planRegistration(bytes,{name,destination,platform}){
  if(groups.length!==1)throw Error('Не найдена единственная существующая группа '+group+'. Список не изменён.');
  const existing=records.filter(r=>{const m=/^File="([^"]+)";?$/i.exec(r.fields.Connect||'');return m&&normalize(m[1])===normalize(destination)});
  if(existing.length){
+  if(arrange){
+   if(existing.length!==1||existing[0].name!==name||![registrationId,applicationId].filter(Boolean).includes(existing[0].fields.ID))throw Error('Запись списка запуска не подтверждена идентификатором EDT. Существующую запись не меняем.');
+   const old=existing[0],id=old.fields.ID;
+   if(old.fields.Folder===folder&&(!platform||old.fields.Version===platform))return {already:true,name,destination,id,folder};
+   if(records.some(r=>r!==old&&r.fields.Folder===folder&&r.name.toLowerCase()===name.toLowerCase()))throw Error('В группе уже есть запись с таким названием.');
+   const sections=text.split(/(?=^\[)/m),index=records.indexOf(old);
+   if(sections.length!==records.length||index<0)throw Error('Не удалось однозначно определить секцию списка.');
+   const sec=sections[index],lines=sec.split('\r\n'),trailing=[];
+   while(lines.length&&lines.at(-1)==='')trailing.unshift(lines.pop());
+   function set(k,v){const n=lines.findIndex(l=>l.startsWith(k+'='));if(n<0)lines.push(k+'='+v);else lines[n]=k+'='+v;}
+   set('Folder',folder);
+   if(old.fields.Folder!==folder)set('OrderInTree',String(maxOrder(records.filter(r=>r.fields.Folder===folder),'OrderInTree')+256));
+   if(platform)set('Version',platform);
+   sections[index]=[...lines,...trailing].join('\r\n');
+   const next=Buffer.concat([bom,Buffer.from(sections.join(''),'utf8')]),check=parse(next);
+   if(check.records.length!==records.length||check.records[index].fields.ID!==id||check.records[index].fields.Folder!==folder)throw Error('Не удалось проверить перенос записи.');
+   return {already:false,name,destination,id,folder,next};
+  }
   if(existing.length===1&&existing[0].fields.Folder===folder&&existing[0].name===name)return {already:true,name,destination,id:existing[0].fields.ID,folder};
   throw Error('Этот путь уже зарегистрирован в списке запуска. Существующую запись не меняем.');
  }
  if(records.some(r=>r.fields.Folder===folder&&r.name.toLowerCase()===name.toLowerCase()))throw Error('В группе уже есть запись с таким названием.');
- const id=randomUUID(),orderList=maxOrder(records,'OrderInList')+256,orderTree=maxOrder(records.filter(r=>r.fields.Folder===folder),'OrderInTree')+256;
+ const candidate=arrange&&typeof registrationId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(registrationId)?registrationId:null;
+ if(candidate&&records.some(r=>r.fields.ID===candidate))throw Error('Идентификатор регистрации EDT уже используется другой записью.');
+ const id=candidate||randomUUID(),orderList=maxOrder(records,'OrderInList')+256,orderTree=maxOrder(records.filter(r=>r.fields.Folder===folder),'OrderInTree')+256;
  const lines=['['+name+']','Connect=File="'+destination+'";','ID='+id,'OrderInList='+orderList,'Folder='+folder,'OrderInTree='+orderTree,'External=0','ClientConnectionSpeed=Normal','App=Auto','WA=1',...(platform?['Version='+platform]:[]),''];
  const tail=(text.endsWith('\r\n')?'\r\n':'\r\n\r\n')+lines.join('\r\n');
  const next=Buffer.concat([bytes,Buffer.from(tail,'utf8')]);
@@ -85,5 +105,5 @@ export function createRegistrar({file=path.join(process.env.APPDATA||path.join(o
   }catch(e){if(backup&&await fs.stat(backup).then(()=>true,()=>false))throw Error(e.message+' Резервная копия: '+backup);throw e;}
   finally{if(temp)await fs.unlink(temp).catch(()=>{});busy=false;}
  }
- return {register};
+ return {register,isBusy:()=>busy};
 }

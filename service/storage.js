@@ -102,5 +102,5 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
   void(async()=>{try{await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,'uncertain','poll',e.message);}})();
   return get(id);
  }
- return {inspect,start,get,latest,resume};
+ return {inspect,start,get,latest,resume,isBusy:()=>!!active};
 }

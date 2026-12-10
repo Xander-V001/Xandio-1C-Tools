@@ -3,22 +3,28 @@
   function bindCopy({ call: call2, select: select2, log: log2 }) {
     const $2 = (id) => document.getElementById(id);
     const type = $2("copy-type"), num = $2("copy-number"), src = $2("copy-source"), dst = $2("copy-dest"), preview = $2("copy-preview"), start = $2("copy-start"), msg = $2("copy-message"), progress = $2("copy-progress"), manual = $2("copy-reset");
-    let customS = false, customD = false, previewed = null, job = null, busy2 = false, timer2 = null, revision = 0;
+    let customS = false, customD = false, previewed = null, job = null, busy2 = false, timer2 = null, revision = 0, pending = false;
     function invalidate() {
       revision++;
+      pending = false;
       previewed = null;
       start.disabled = true;
     }
     function sync2() {
       const supported = !!select2.value;
       $2("copy-defaults").hidden = !supported;
-      preview.disabled = busy2 || !!job || !src.value.trim() || !dst.value.trim();
+      preview.disabled = busy2 || pending || !!job || !src.value.trim() || !dst.value.trim();
       start.disabled = busy2 || !!job || !previewed;
       for (const e of [type, num, src, dst, manual]) e.disabled = busy2 || !!job;
     }
     async function defaults() {
       invalidate();
       const rev = revision;
+      pending = false;
+      if (!customS) src.value = "";
+      if (!customD) dst.value = "";
+      src.dispatchEvent(new Event("paths-changed"));
+      dst.dispatchEvent(new Event("paths-changed"));
       sync2();
       if (!select2.value || !/^\d+$/.test(num.value.trim())) {
         if (!customS) src.value = "";
@@ -26,14 +32,22 @@
         sync2();
         return;
       }
+      pending = true;
+      sync2();
       try {
         const p = await call2("POST", "/copy/suggest", { project: select2.value, type: type.value, number: num.value.trim() });
         if (rev !== revision) return;
         if (!customS) src.value = p.source;
         if (!customD) dst.value = p.destination;
-        sync2();
+        src.dispatchEvent(new Event("paths-changed"));
+        dst.dispatchEvent(new Event("paths-changed"));
       } catch (e) {
         if (rev === revision) msg.textContent = e.message;
+      } finally {
+        if (rev === revision) {
+          pending = false;
+          sync2();
+        }
       }
     }
     function current() {
@@ -93,8 +107,10 @@
       sync2();
       msg.textContent = "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043F\u0443\u0442\u0435\u0439\u2026";
       try {
-        const p = await call2("POST", "/copy/preview", current());
-        previewed = current();
+        const snapshot = current();
+        const p = await call2("POST", "/copy/preview", snapshot);
+        if (snapshot.source !== current().source || snapshot.destination !== current().destination) throw Error("\u041F\u0443\u0442\u0438 \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0438\u0441\u044C. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0437\u0430\u043D\u043E\u0432\u043E.");
+        previewed = snapshot;
         msg.textContent = "\u041D\u0430\u0439\u0434\u0435\u043D\u0430 \u0431\u0430\u0437\u0430 " + (p.baseBytes / 1073741824).toFixed(2) + " \u0413\u0411.\n\u041D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435 \u0441\u0432\u043E\u0431\u043E\u0434\u043D\u043E. \u0423\u0431\u0435\u0434\u0438\u0442\u0435\u0441\u044C, \u0447\u0442\u043E \u0438\u0441\u0445\u043E\u0434\u043D\u0430\u044F \u0431\u0430\u0437\u0430 \u0437\u0430\u043A\u0440\u044B\u0442\u0430.";
       } catch (e) {
         msg.textContent = e.message;
@@ -131,7 +147,8 @@
     function fill() {
       if (manual) return;
       const version = select2.value === "salary55" ? "5.5" : select2.value === "salary50" ? "5.0" : "";
-      name.value = version && /^\d+$/.test(num.value.trim()) ? (type.value === "issue" ? "\u041D\u0421 " : "\u041F\u0420 ") + num.value.trim() + " - " + version : "";
+      name.value = /^\d+$/.test(num.value.trim()) ? (type.value === "issue" ? "\u041D\u0421 " : "\u041F\u0420 ") + num.value.trim() + (version ? " - " + version : "") : "";
+      name.dispatchEvent(new Event("paths-changed"));
     }
     for (const e of [select2, num, type]) e.addEventListener(e === num ? "input" : "change", fill);
     name.addEventListener("input", () => {
@@ -161,19 +178,21 @@
   }
 
   // panel/edt-registration.src.js
-  function bindEdtRegistration({ call: call2, select: select2, log: log2 }) {
+  function bindEdtRegistration({ call: call2, select: select2, log: log2, getUserPath = () => document.getElementById("copy-dest").value.trim() }) {
     const $2 = (id) => document.getElementById(id);
     const dest = $2("copy-dest"), name = $2("registration-name"), platform = $2("edt-platform"), save = $2("edt-save-platform"), user = $2("edt-user"), users = $2("edt-users"), pwd = $2("edt-password"), auth = $2("edt-access"), primary2 = $2("edt-default"), read = $2("edt-read-users"), start = $2("edt-register"), msg = $2("edt-registration-message");
     let revision = 0, job = null, busy2 = false, userPath = "";
     function note(s) {
       msg.textContent = s;
+      const prep = $2("prepare-message");
+      if (prep && !document.querySelector('[data-tab="operations"][aria-selected="true"]')) prep.textContent = s;
     }
     function sync2() {
       const os = auth.value === "OS";
       $2("edt-auth-fields").hidden = os;
       pwd.disabled = os || busy2;
       user.disabled = os || busy2;
-      read.disabled = os || busy2 || !dest.value.trim();
+      read.disabled = os || busy2 || !getUserPath();
       platform.disabled = busy2;
       save.disabled = busy2 || !select2.value;
       start.disabled = busy2 || !!job || !select2.value;
@@ -202,10 +221,16 @@
       sync2();
     }
     select2.addEventListener("change", onProject);
-    dest.addEventListener("input", () => {
-      resetUsers();
-      sync2();
-    });
+    for (const e of [dest, $2("copy-source")]) {
+      e.addEventListener("input", () => {
+        resetUsers();
+        sync2();
+      });
+      e.addEventListener("paths-changed", () => {
+        resetUsers();
+        sync2();
+      });
+    }
     $2("copy-number").addEventListener("input", resetUsers);
     $2("copy-type").addEventListener("change", resetUsers);
     $2("copy-reset").addEventListener("click", resetUsers);
@@ -222,14 +247,14 @@
       }
     });
     read.addEventListener("click", async () => {
-      const p = dest.value.trim();
+      const p = getUserPath();
       if (!p) return;
       busy2 = true;
       sync2();
       note("\u0427\u0442\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u0435\u0439 \u0438\u0437 1Cv8.1CD\u2026");
       try {
         const result = await call2("POST", "/options/users", { destination: p });
-        if (dest.value.trim() !== p) {
+        if (getUserPath() !== p) {
           resetUsers();
           return;
         }
@@ -287,7 +312,7 @@
       }
     });
     sync2();
-    return { onProject };
+    return { onProject, onMode: sync2 };
   }
 
   // panel/storage.src.js
@@ -560,6 +585,131 @@
       }
     });
     return { load };
+  }
+
+  // panel/layout.src.js
+  function bindLayout({ onChange = () => {
+  } } = {}) {
+    const $2 = (id) => document.getElementById(id), tabs = [...document.querySelectorAll("[data-tab]")], operation = $2("operation");
+    let tab = "prepare";
+    const mode = () => tab === "operations" ? operation.value : tab;
+    function render() {
+      const m = mode();
+      for (const b of tabs) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+      $2("work-page").hidden = !["prepare", "operations"].includes(tab);
+      $2("operations-selector").hidden = tab !== "operations";
+      $2("log-page").hidden = tab !== "log";
+      $2("settings-page").hidden = tab !== "settings";
+      for (const el2 of document.querySelectorAll("[data-for]")) el2.hidden = !el2.dataset.for.split(" ").includes(m);
+      if (tab === "operations" && ["copy", "launcher", "edt-register", "update"].includes(m)) $2("path-fields").open = true;
+      onChange(tab, m);
+    }
+    function show2(t) {
+      if (!tabs.some((b) => b.dataset.tab === t)) return;
+      tab = t;
+      render();
+    }
+    for (const b of tabs) b.addEventListener("click", () => show2(b.dataset.tab));
+    operation.addEventListener("change", render);
+    $2("log-clear").addEventListener("click", () => {
+      $2("log").textContent = "";
+    });
+    return { show: show2, render, mode, tab: () => tab };
+  }
+
+  // panel/preparation.src.js
+  function bindPreparation({ call: call2, select: select2, log: log2, onBusy }) {
+    const $2 = (id) => document.getElementById(id), button2 = $2("prepare-start"), notice = $2("prepare-message");
+    let job = null, busy2 = false, timer2 = null, loggedId = "";
+    function input() {
+      return { project: select2.value, source: $2("copy-source").value.trim(), destination: $2("copy-dest").value.trim(), name: $2("registration-name").value.trim(), platform: $2("edt-platform").value, access: $2("edt-access").value, user: $2("edt-user").value, password: $2("edt-password").value, setDefault: $2("edt-default").checked, fullUpdate: $2("update-full").checked };
+    }
+    function sync2() {
+      const x = input();
+      button2.disabled = busy2 || !x.project || !x.source || !x.destination || !x.name;
+    }
+    function setBusy(v2) {
+      if (busy2 !== v2) {
+        busy2 = v2;
+        onBusy(v2);
+      }
+      sync2();
+    }
+    function display(j) {
+      job = j;
+      $2("preparation-progress").hidden = false;
+      $2("prep-target").textContent = j.target.name + " \xB7 " + j.target.destination;
+      $2("prep-progress-count").textContent = j.steps.filter((s) => s.state === "succeeded").length + " / " + j.steps.length;
+      $2("prep-steps").replaceChildren(...j.steps.map((s) => {
+        const row = document.createElement("div"), mark = document.createElement("span"), text = document.createElement("span");
+        row.className = "step";
+        row.dataset.state = s.state;
+        mark.className = "mark";
+        mark.textContent = { pending: "\u25CB", running: "\u25C9", succeeded: "\u2713", failed: "\xD7" }[s.state] || "\u25CB";
+        text.textContent = s.label;
+        row.append(mark, text);
+        return row;
+      }));
+      const bar = $2("prep-copy-progress");
+      bar.hidden = !(j.state === "running" && j.phase === "copy" && j.copyProgress?.total);
+      if (!bar.hidden) {
+        bar.max = j.copyProgress.total;
+        bar.value = j.copyProgress.done;
+      }
+      $2("prep-result").textContent = j.message + (j.state === "failed" ? " \u041F\u043E\u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0435 \u044D\u0442\u0430\u043F\u044B \u043D\u0435 \u0437\u0430\u043F\u0443\u0441\u043A\u0430\u043B\u0438\u0441\u044C. \u041F\u0440\u043E\u0434\u043E\u043B\u0436\u0438\u0442\u044C \u043C\u043E\u0436\u043D\u043E \u0447\u0435\u0440\u0435\u0437 \xAB\u041E\u043F\u0435\u0440\u0430\u0446\u0438\u0438\xBB \u043F\u043E\u0441\u043B\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u0430." : "");
+      $2("prep-details").textContent = [j.applicationId ? "ID EDT: " + j.applicationId : "", j.externalJobId ? "ID \u043E\u043F\u0435\u0440\u0430\u0446\u0438\u0438: " + j.externalJobId : "", j.backup ? "\u0420\u0435\u0437\u0435\u0440\u0432\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.backup : "", j.partialPath ? "\u041D\u0435\u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.partialPath : "", ...(j.log || []).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
+      setBusy(j.state === "running");
+      if (j.state === "running") schedule2(j.id);
+      else if (loggedId !== j.id) {
+        loggedId = j.id;
+        log2(j.message);
+      }
+    }
+    function schedule2(id) {
+      clearTimeout(timer2);
+      timer2 = setTimeout(async () => {
+        try {
+          display(await call2("GET", "/preparation/job/" + id));
+        } catch (e) {
+          $2("prep-result").textContent = "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u0435\u043C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0438: " + e.message;
+          schedule2(id);
+        }
+      }, 2e3);
+    }
+    async function load() {
+      try {
+        const r = await call2("GET", "/preparation/latest");
+        if (r.job) display(r.job);
+        else sync2();
+      } catch (e) {
+        notice.textContent = e.message;
+      }
+    }
+    button2.addEventListener("click", async () => {
+      if (busy2) return;
+      const x = input();
+      setBusy(true);
+      notice.textContent = "";
+      try {
+        const j = await call2("POST", "/preparation/start", x);
+        $2("edt-password").value = "";
+        delete x.password;
+        display(j);
+      } catch (e) {
+        delete x.password;
+        notice.textContent = e.message;
+        setBusy(false);
+      }
+    });
+    for (const id of ["project", "copy-source", "copy-dest", "copy-number", "registration-name", "edt-platform", "edt-access", "edt-user", "edt-password", "copy-type"]) {
+      const el2 = $2(id);
+      el2.addEventListener("input", sync2);
+      el2.addEventListener("change", sync2);
+      el2.addEventListener("paths-changed", sync2);
+    }
+    window.addEventListener("pagehide", () => clearTimeout(timer2));
+    sync2();
+    return { sync: sync2, load, isBusy: () => busy2 };
   }
 
   // node_modules/@openchamber/sdk/dist/api-version.js
@@ -2641,6 +2791,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var deadline = 0;
   var pollId = null;
   var oldMessage = "";
+  var prepBusy = false;
   var norm = (s) => String(s || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   var log = (s) => {
     $("log").textContent = ((/* @__PURE__ */ new Date()).toLocaleTimeString() + " " + s + "\n" + $("log").textContent).slice(0, 12e3);
@@ -2662,18 +2813,37 @@ ${GUEST_UI_LOOK_CSS}`;
     deadline = 0;
     pollId = null;
   }
+  var layout;
   var environment = bindEnvironment({ call, log });
   var copy = bindCopy({ call, select, log });
   var registration = bindRegistration({ call, select, log });
-  var edtRegistration = bindEdtRegistration({ call, select, log });
+  var edtRegistration = bindEdtRegistration({ call, select, log, getUserPath: () => layout?.mode() === "prepare" ? $("copy-source").value.trim() : $("copy-dest").value.trim() });
   var storage = bindStorage({ call, select, log });
   var updates = bindUpdate({ call, select, log });
+  var preparation = bindPreparation({ call, select, log, onBusy: (v2) => {
+    prepBusy = v2;
+    $("project-fields").disabled = v2;
+    $("work-fields").disabled = v2;
+    sync();
+    if (!v2) {
+      storage.onProject();
+      updates.onProject();
+      action("/status");
+    }
+  } });
+  layout = bindLayout({ onChange: (tab, mode) => {
+    edtRegistration.onMode();
+    preparation.sync();
+    if (mode === "storage" && !prepBusy) storage.onProject();
+    if (mode === "update" && !prepBusy) updates.onProject();
+  } });
+  layout.render();
   function sync() {
     const p = projects.find((x) => x.id === select.value);
     $("workspace").textContent = p?.workspace || "";
     check.disabled = busy || !p;
     launch.disabled = busy || !last || last.project.id !== p?.id || !last.canLaunch;
-    select.disabled = busy;
+    select.disabled = busy || prepBusy;
   }
   function show(s) {
     last = s;
@@ -2706,7 +2876,7 @@ ${GUEST_UI_LOOK_CSS}`;
     }, 3e3);
   }
   async function action(route, poll = false) {
-    if (busy || !select.value) return;
+    if (busy || prepBusy || !select.value) return;
     const id = select.value;
     if (!poll) stopPoll();
     busy = true;
@@ -2727,9 +2897,15 @@ ${GUEST_UI_LOOK_CSS}`;
       busy = false;
       sync();
       const p = projects.find((p2) => norm(p2.directory) === norm(directory));
-      if (p && p.id !== id && directoryChanged) {
+      if (!prepBusy && p && p.id !== id && directoryChanged) {
         directoryChanged = false;
         select.value = p.id;
+        copy.onProject();
+        registration.onProject();
+        edtRegistration.onProject();
+        storage.onProject();
+        updates.onProject();
+        preparation.sync();
         last = null;
         sync();
         action("/status");
@@ -2769,6 +2945,7 @@ ${GUEST_UI_LOOK_CSS}`;
       sync();
       if (!projects.length) {
         $("status").textContent = "\u0417\u0430\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043E\u043A\u0440\u0443\u0436\u0435\u043D\u0438\u044F, \u0437\u0430\u0442\u0435\u043C \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 \u0437\u0430\u043D\u043E\u0432\u043E.";
+        layout.show("settings");
         return;
       }
       copy.onProject();
@@ -2776,6 +2953,8 @@ ${GUEST_UI_LOOK_CSS}`;
       edtRegistration.onProject();
       storage.onProject();
       updates.onProject();
+      preparation.sync();
+      await preparation.load();
       sync();
       await action("/status");
     } catch (e) {
@@ -2787,7 +2966,7 @@ ${GUEST_UI_LOOK_CSS}`;
   host.onDirectory((d) => {
     directory = d;
     if (!projects.length) return;
-    if (busy) {
+    if (busy || prepBusy) {
       directoryChanged = true;
       return;
     }
@@ -2799,6 +2978,7 @@ ${GUEST_UI_LOOK_CSS}`;
       edtRegistration.onProject();
       storage.onProject();
       updates.onProject();
+      preparation.sync();
       stopPoll();
       last = null;
       oldMessage = "";

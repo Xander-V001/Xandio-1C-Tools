@@ -99,5 +99,5 @@ export function createCopyManager({suggest=suggestPaths}={}){
   return {...j};
  }
  function get(id){const j=jobs.get(id);if(!j)throw Error('Операция не найдена.');return {...j};}
- return {suggest,preview,start,get};
+ return {suggest,preview,start,get,isBusy:()=>[...jobs.values()].some(j=>j.state==='running')};
 }
