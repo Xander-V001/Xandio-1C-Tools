@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
+import {waitForReadiness} from './readiness.js';
 const w=path.win32;
 export const steps=[['edt','Проверка EDT'],['copy','Копирование базы'],['edt-register','Подключение к EDT'],['launcher','Регистрация в списке 1С'],['storage','Получение из хранилища'],['update','Обновление базы']];
 export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms,manualBusy=()=>false,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
@@ -46,12 +47,7 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
     begin(j,'edt','Проверка параметров, источника и EDT…');
     if(options.platform&&!(await platforms()).some(p=>p.version===options.platform))throw Error('Выбранная платформа не установлена.');
     await copies.preview(options);
-    let s=await status(options.project);
-    if(!s.ready&&s.canLaunch)s=await launch(options.project);
-    const until=now()+180000;
-    while(!s.ready&&s.state==='starting'&&now()<until){await sleep(2500);s=await status(options.project);}
-    if(!s.ready)throw Error(s.message||'EDT не готов.');
-    await storage.inspect(options.project);
+    await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
     done(j,'edt','EDT и StorageBridge готовы.');
     begin(j,'copy','Копирование исходной папки…');
     await waitJob(j,'copy',await copies.start(options),copies.get);

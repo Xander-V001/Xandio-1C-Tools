@@ -8,7 +8,7 @@ export async function storageCall(name,args={},timeout=15000,port=8769){
 }
 function summary(s,project){
  if(!s||s.project!==project||typeof s.branch!=='string')throw Error('StorageBridge не подтвердил выбранный проект.');
- if(!s.repository)throw Error('Хранилище для проекта не настроено.');
+ if(!s.repository)throw Object.assign(Error('Хранилище для проекта не настроено.'),{code:'STORAGE_CONFIGURATION'});
  return {project,branch:s.branch,observedRevision:s.observedRevision??null,reviewedRevision:s.reviewedRevision??null,pendingCount:s.pendingCount??null};
 }
 export function createStorageManager({status,call=storageCall,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,maxWait=30*60*1000,gitClean}){

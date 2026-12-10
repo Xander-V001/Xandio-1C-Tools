@@ -42,7 +42,7 @@ async function tcpOpen(){return new Promise(resolve=>{const s=net.createConnecti
 async function mcpProjects(){
  const url='http://127.0.0.1:'+config.edtPort+'/mcp';
  const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
- async function call(msg){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(3000)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('MCP HTTP '+r.status);const t=await r.text();if(!t.trim())return null;const raw=t.trim().startsWith('{')?t:t.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('MCP: неизвестный ответ');const o=JSON.parse(raw);if(o.error)throw Error(o.error.message);return o.result;}
+ async function call(msg){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(8000)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('MCP HTTP '+r.status);const t=await r.text();if(!t.trim())return null;const raw=t.trim().startsWith('{')?t:t.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('MCP: неизвестный ответ');const o=JSON.parse(raw);if(o.error)throw Error(o.error.message);return o.result;}
  try {
  const init=await call({id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'xandio-1c-tools',version:'0.2.0'}}});
  headers['MCP-Protocol-Version']=init.protocolVersion;
