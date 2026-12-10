@@ -1,0 +1,48 @@
+name: Build and test
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm --prefix bridge ci
+      - run: npm --prefix bridge test
+      - name: Package extension
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist/package -Force | Out-Null
+          Copy-Item package.json,icon.svg,README.md,THIRD_PARTY_NOTICES.md,panel,service,user-reader dist/package -Recurse
+          Get-ChildItem dist/package -Recurse -File | Where-Object { $_.Name -match '\.test\.js$|\.src\.js$|\.pdb$' } | Remove-Item
+          Compress-Archive -Path dist/package/* -DestinationPath dist/Xandio-1C-Tools.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xandio-1C-Tools
+          path: dist/Xandio-1C-Tools.zip
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Xandio-1C-Tools
+      - run: gh release create "$GITHUB_REF_NAME" Xandio-1C-Tools.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

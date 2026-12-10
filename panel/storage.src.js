@@ -1,0 +1,12 @@
+export function bindStorage({call,select,log}){
+ const $=id=>document.getElementById(id),check=$('storage-check'),start=$('storage-start'),resume=$('storage-resume'),msg=$('storage-message'),details=$('storage-details');
+ let busy=false,job=null,timer=null,revision=0;
+ function sync(){check.disabled=busy||!select.value;start.disabled=busy||!!job||!select.value;resume.hidden=!(job&&job.state==='uncertain'&&job.operationId);resume.disabled=busy;}
+ function display(j){job=j;msg.textContent=j.message;details.textContent=[j.before?'Ветка: '+j.before.branch+' · ревизия до получения: '+(j.before.reviewedRevision??'—'):'',j.operationId?'ID StorageBridge: '+j.operationId:'',j.after?'После: '+j.after.reviewedRevision+' · необработанных: '+j.after.pendingCount:'',...(j.log||[]).slice(-12).map(x=>new Date(x.at).toLocaleTimeString()+' '+x.message)].filter(Boolean).join('\n');if(j.state==='running'){busy=true;schedule(j.id);}else{busy=false;log(j.message);if(j.state!=='uncertain')job=null;}sync();}
+ function schedule(id){clearTimeout(timer);timer=setTimeout(async()=>{try{display(await call('GET','/storage/job/'+id));}catch(e){msg.textContent='Не удалось прочитать состояние. Повторяем проверку.';schedule(id);}},2000);}
+ async function onProject(){const n=++revision;if(busy)return;job=null;sync();try{const p=await call('POST','/storage/latest',{project:select.value});if(n===revision&&p.job)display(p.job);}catch(e){if(n===revision)msg.textContent=e.message;}}
+ check.addEventListener('click',async()=>{busy=true;sync();try{const p=await call('POST','/storage/status',{project:select.value});msg.textContent='Состояние хранилища получено.';details.textContent='Ветка: '+p.branch+'\nОбнаруженная ревизия: '+(p.observedRevision??'—')+'\nОбработанная ревизия: '+(p.reviewedRevision??'—')+'\nНеобработанных объектов: '+(p.pendingCount??'—');}catch(e){msg.textContent=e.message;}finally{busy=false;sync();}});
+ start.addEventListener('click',async()=>{busy=true;sync();try{display(await call('POST','/storage/start',{project:select.value}));}catch(e){msg.textContent=e.message;busy=false;sync();}});
+ resume.addEventListener('click',async()=>{if(!job)return;busy=true;sync();try{display(await call('POST','/storage/resume',{id:job.id}));}catch(e){msg.textContent=e.message;busy=false;sync();}});
+ select.addEventListener('change',onProject);window.addEventListener('pagehide',()=>clearTimeout(timer));sync();return {onProject};
+}

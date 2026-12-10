@@ -1,0 +1,12 @@
+{
+    "name":  "xandio-1c-tools-bridge",
+    "version":  "0.2.0",
+    "private":  true,
+    "type":  "module",
+    "dependencies":  {
+                         "@modelcontextprotocol/sdk":  "1.32.2"
+                     },
+    "scripts":  {
+                    "test":  "node --test test.mjs"
+                }
+}

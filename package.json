@@ -1,0 +1,41 @@
+{
+  "name": "xandio-1c-tools",
+  "version": "0.7.1",
+  "private": true,
+  "type": "module",
+  "description": "Автоматизация подготовки информационных баз 1С в OpenChamber и EDT",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.9.1"
+    },
+    "contributes": {
+      "panel": {
+        "id": "xandio-1c-tools",
+        "name": "Xandio 1C Tools",
+        "icon": "icon.svg",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": [
+            "powershell.exe",
+            "1cedt.exe",
+            "Xandio.UserReader.exe",
+            "git.exe"
+          ]
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test service/*.test.js",
+    "build": "esbuild panel/main.src.js --bundle --platform=browser --format=iife --outfile=panel/main.js && dotnet publish user-reader-src/Xandio.UserReader.csproj -c Release -o user-reader --nologo"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "@openchamber/sdk": "2.9.1"
+  }
+}
