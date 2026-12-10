@@ -1,5 +1,6 @@
 
 import http from 'node:http';
+import {createMcpReconnect} from './mcp-reconnect.js';
 import {createPreparation} from './preparation.js';
 import {getPlatforms} from './user-options.js';
 import {loadConfig,saveConfig,configuredProjects} from './environment.js';
@@ -61,6 +62,30 @@ const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,config.edtPort);
 const edtRegistrar=createEdtRegistrar({status,call:callEdt});
 const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,config.storagePort),gitClean:createGitCommitter({gitExe:config.gitExe}).clean});
 const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
+const reconnect=createMcpReconnect({status,storageReady:id=>storage.inspect(id)});
+const connections=new Map(),connectionRuns=new Map();
+const waiting={ready:false,edtReady:false,pending:false,servers:[],message:'ожидание EDT'};
+function connectionState(id){return connections.get(id)||waiting;}
+function clearConnection(id){connections.delete(id);reconnect.invalidate(id);}
+function queueReconnect(id,manual=false,edtState){
+ if(connectionRuns.has(id))return;
+ const pending={...connectionState(id),edtReady:true,pending:true,message:'проверка подключения…'};
+ connections.set(id,pending);
+ const task=reconnect.ensure(id,{manual,edtState}).then(result=>{if(connections.get(id)===pending)connections.set(id,{...result,edtReady:true,pending:false});}).finally(()=>connectionRuns.delete(id));
+ connectionRuns.set(id,task);
+}
+let watching=false;
+async function watchEdt(){
+ if(watching)return;watching=true;
+ try{
+  const ps=await processes();
+  const p=ps.length===1?projects.find(x=>same(x.workspace,ps[0].workspace)):null;
+  for(const other of projects)if(other.id!==p?.id)clearConnection(other.id);
+  if(!p)return;
+  const s=await status(p.id);
+  if(s.ready)queueReconnect(p.id,false,s);else clearConnection(p.id);
+ }catch{}finally{watching=false;}
+}
 let manualInFlight=false;
 const manualBusy=()=>manualInFlight||copies.isBusy()||registrar.isBusy()||edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy();
 const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,manualBusy});
@@ -85,7 +110,9 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'&&url.pathname==='/configuration')return send(200,{saved:loadConfig(),active:config});
  if(req.method==='POST'&&url.pathname==='/configuration')return send(200,{saved:await saveConfig(await body(req)),reloadRequired:true});
  if(req.method==='GET'&&url.pathname==='/projects')return send(200,{projects});
- if(req.method==='POST'&&url.pathname==='/status')return send(200,await status((await body(req)).id));
+ if(req.method==='POST'&&url.pathname==='/status'){const id=(await body(req)).id;const s=await status(id);if(s.ready)queueReconnect(id,false,s);else clearConnection(id);return send(200,{...s,agentMcp:connectionState(id)});}
+ if(req.method==='POST'&&url.pathname==='/mcp/state'){const id=(await body(req)).id;if(!projects.some(p=>p.id===id))throw Error('Неизвестный проект.');return send(200,connectionState(id));}
+ if(req.method==='POST'&&url.pathname==='/mcp/reconnect'){const id=(await body(req)).id;if(!projects.some(p=>p.id===id))throw Error('Неизвестный проект.');const s=await status(id);if(!s.ready){clearConnection(id);return send(200,connectionState(id));}queueReconnect(id,true,s);return send(200,connectionState(id));}
  if(req.method==='POST'&&url.pathname==='/launch')return send(200,await launch((await body(req)).id));
  if(req.method==='POST'&&url.pathname==='/copy/suggest')return send(200,copies.suggest(await body(req)));
  if(req.method==='POST'&&url.pathname==='/copy/preview')return send(200,await copies.preview(await body(req)));
@@ -111,3 +138,4 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){send(500,{error:e.message});}finally{if(manualLock)manualInFlight=false;}
 });
 server.listen(port,'127.0.0.1');
+const monitor=setInterval(()=>void watchEdt(),20000);monitor.unref();void watchEdt();

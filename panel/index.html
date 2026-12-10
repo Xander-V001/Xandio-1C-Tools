@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Xandio 1C Tools</title><link rel="stylesheet" href="style.css"></head><body><main>
-<header class="app-header"><div class="brand"><h1>Xandio 1C Tools</h1><span class="version">0.8.0</span></div><nav class="tabs" role="tablist" aria-label="Разделы"><button role="tab" data-tab="prepare" aria-selected="true">Подготовка</button><button role="tab" data-tab="operations" aria-selected="false">Операции</button><button role="tab" data-tab="log" aria-selected="false">Журнал</button><button role="tab" data-tab="settings" aria-selected="false">Настройки</button></nav></header>
+<header class="app-header"><div class="brand"><h1>Xandio 1C Tools</h1><span class="version">0.8.1</span></div><nav class="tabs" role="tablist" aria-label="Разделы"><button role="tab" data-tab="prepare" aria-selected="true">Подготовка</button><button role="tab" data-tab="operations" aria-selected="false">Операции</button><button role="tab" data-tab="log" aria-selected="false">Журнал</button><button role="tab" data-tab="settings" aria-selected="false">Настройки</button></nav></header>
 <section id="work-page">
 <fieldset id="project-fields" class="plain">
 <label for="project">Проект</label><select id="project"></select>
 <div class="edt-line"><div id="status" role="status">Подключение к сервису…</div><button id="check" title="Проверить EDT">Проверить</button><button id="launch" disabled>Запустить EDT</button></div>
-<details id="edt-details" class="quiet"><summary>Подробнее об EDT</summary><p id="workspace" class="muted"></p><div id="details" class="muted"></div></details>
+<div class="agent-mcp-line"><span id="agent-mcp-status" role="status">MCP агентов: ожидание EDT</span><button id="mcp-reconnect" type="button" disabled>Переподключить MCP</button></div><details id="edt-details" class="quiet"><summary>Подробнее об EDT</summary><p id="workspace" class="muted"></p><div id="details" class="muted"></div></details>
 </fieldset>
 <div id="operations-selector" hidden><label for="operation">Операция</label><select id="operation"><option value="edt">Проверка и запуск EDT</option><option value="copy">Копирование базы</option><option value="launcher">Регистрация в списке 1С</option><option value="edt-register">Подключение к EDT</option><option value="storage">Получение из хранилища</option><option value="update">Обновление базы</option></select></div>
 <fieldset id="work-fields" class="plain">

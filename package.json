@@ -1,6 +1,6 @@
 {
   "name": "xandio-1c-tools",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
   "description": "Автоматизация подготовки информационных баз 1С в OpenChamber и EDT",

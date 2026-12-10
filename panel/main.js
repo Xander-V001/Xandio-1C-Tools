@@ -2782,6 +2782,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var select = $("project");
   var check = $("check");
   var launch = $("launch");
+  var reconnect = $("mcp-reconnect");
   var projects = [];
   var directory = null;
   var busy = false;
@@ -2838,15 +2839,56 @@ ${GUEST_UI_LOOK_CSS}`;
     if (mode === "update" && !prepBusy) updates.onProject();
   } });
   layout.render();
+  var connectionBusy = false;
+  var agentEdtReady = false;
+  var lastConnectionMessage = "";
+  function showConnection(a) {
+    if (!a) return;
+    const m = $("agent-mcp-status");
+    m.textContent = "MCP \u0430\u0433\u0435\u043D\u0442\u043E\u0432: " + a.message;
+    m.dataset.ready = String(a.ready);
+    if (lastConnectionMessage !== a.message) {
+      lastConnectionMessage = a.message;
+      log(m.textContent);
+    }
+    connectionBusy = !!a.pending;
+    agentEdtReady = !!a.edtReady;
+    sync();
+  }
+  async function refreshConnection() {
+    const id = select.value;
+    if (!id || !loaded) return;
+    try {
+      const a = await call("POST", "/mcp/state", { id });
+      if (select.value === id) showConnection(a);
+    } catch (e) {
+      if (select.value === id) showConnection({ ready: false, message: e.message });
+    }
+  }
+  reconnect.addEventListener("click", async () => {
+    if (!agentEdtReady || connectionBusy) return;
+    const id = select.value;
+    connectionBusy = true;
+    sync();
+    try {
+      const a = await call("POST", "/mcp/reconnect", { id });
+      if (select.value === id) showConnection(a);
+    } catch (e) {
+      if (select.value === id) showConnection({ ready: false, message: e.message });
+    }
+  });
+  var connectionTimer = setInterval(refreshConnection, 4e3);
   function sync() {
     const p = projects.find((x) => x.id === select.value);
     $("workspace").textContent = p?.workspace || "";
     check.disabled = busy || !p;
     launch.disabled = busy || !last || last.project.id !== p?.id || !last.canLaunch;
     select.disabled = busy || prepBusy;
+    reconnect.disabled = busy || prepBusy || connectionBusy || !agentEdtReady;
   }
   function show(s) {
     last = s;
+    if (s.agentMcp) showConnection(s.agentMcp);
     $("status").textContent = s.message;
     $("status").dataset.ready = String(s.ready);
     $("details").textContent = ["\u0420\u0430\u0431\u043E\u0447\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C: " + s.project.workspace, "\u041F\u0440\u043E\u0435\u043A\u0442 EDT: " + s.project.project, ...(s.processes || []).map((p) => "PID " + p.pid + " \u2014 " + (p.workspace || "\u043D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C")), s.mcp ? "MCP: " + s.mcp.server + " " + s.mcp.version + "\n\u041F\u0440\u043E\u0435\u043A\u0442\u044B: " + s.mcp.projects.map((p) => p.name + " (" + p.state + ")").join(", ") : "MCP: " + (s.mcpError || "\u043D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D"), s.pathsOk ? "EDT, JDK \u0438 \u0440\u0430\u0431\u043E\u0447\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C \u043D\u0430\u0439\u0434\u0435\u043D\u044B" : "\u041D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B EDT, JDK \u0438\u043B\u0438 \u0440\u0430\u0431\u043E\u0447\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C"].join("\n");
@@ -2986,5 +3028,8 @@ ${GUEST_UI_LOOK_CSS}`;
       action("/status");
     }
   });
-  window.addEventListener("pagehide", stopPoll);
+  window.addEventListener("pagehide", () => {
+    stopPoll();
+    clearInterval(connectionTimer);
+  });
 })();
