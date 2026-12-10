@@ -164,7 +164,7 @@
       button2.disabled = true;
       msg.textContent = "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0430\u0446\u0438\u044F\u2026";
       try {
-        const r = await call2("POST", "/launcher/register", { name: name.value.trim(), destination: dest.value.trim(), platform: $2("edt-platform").value });
+        const r = await call2("POST", "/launcher/register", { project: select2.value, name: name.value.trim(), destination: dest.value.trim(), platform: $2("edt-platform").value });
         msg.textContent = r.message + (r.backup ? "\n" + r.backup : "");
         log2(r.message);
       } catch (e) {

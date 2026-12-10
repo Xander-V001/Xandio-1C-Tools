@@ -14,7 +14,7 @@ import {createStorageManager} from './storage.js';
 import {createPreferences,readUsers} from './user-options.js';
 import {createEdtRegistrar} from './edt-register.js';
 const preferences=createPreferences();
-import {createRegistrar} from './launcher.js';
+import {createRegistrar,registerFromPanel} from './launcher.js';
 const registrar=createRegistrar();
 import {createCopyManager} from './copy.js';
 const copies=createCopyManager({suggest:input=>suggestPaths(input,config)});
@@ -118,7 +118,7 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='POST'&&url.pathname==='/copy/preview')return send(200,await copies.preview(await body(req)));
  if(req.method==='POST'&&url.pathname==='/copy/start')return send(200,await copies.start(await body(req)));
  if(req.method==='GET'&&url.pathname.startsWith('/copy/job/'))return send(200,copies.get(url.pathname.slice(10)));
- if(req.method==='POST'&&url.pathname==='/launcher/register')return send(200,await registrar.register(await body(req)));
+ if(req.method==='POST'&&url.pathname==='/launcher/register')return send(200,await registerFromPanel(await body(req),{registrar,status,call:callEdt}));
  if(req.method==='POST'&&url.pathname==='/options/platforms'){const b=await body(req);return send(200,await preferences.list(b.project));}
  if(req.method==='POST'&&url.pathname==='/options/default-platform'){const b=await body(req);return send(200,await preferences.save(b.project,b.version));}
  if(req.method==='POST'&&url.pathname==='/options/users'){const b=await body(req);return send(200,await readUsers(b.destination));}

@@ -10,8 +10,9 @@ const group='ПРЕДЛОЖЕНИЯ и НЕСООТВЕТСТВИЯ',folder='/'+
 const bom=Buffer.from([239,187,191]);
 const normalize=p=>w.normalize(p).replace(/[\\]+$/,'').toLowerCase();
 export function parse(bytes){
- if(!bytes.subarray(0,3).equals(bom))throw Error('Неожиданная кодировка ibases.v8i: требуется UTF-8 с BOM.');
- const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(3));
+ const prefix=bytes.subarray(0,3).equals(bom)?bom:Buffer.alloc(0);
+ let text;try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(prefix.length));}catch{throw Error('Неожиданная кодировка ibases.v8i: требуется корректный UTF-8.');}
+ if(text.includes('\0')||text.startsWith('\ufeff'))throw Error('Некорректная кодировка ibases.v8i.');
  if(/(?<!\r)\n|\r(?!\n)/.test(text))throw Error('Неожиданный формат строк ibases.v8i.');
  const records=[];
  const sections=text.split(/(?=^\[)/m);
@@ -22,7 +23,7 @@ export function parse(bytes){
   const fields={};for(const l of lines){if(!l.trim())continue;const i=l.indexOf('=');if(i<1)throw Error('Некорректная строка ibases.v8i.');const k=l.slice(0,i);if(Object.hasOwn(fields,k))throw Error('Повторяющийся параметр ibases.v8i.');fields[k]=l.slice(i+1);}
   records.push({name:h[1],fields});
  }
- return {text,records};
+ return {text,records,prefix};
 }
 function maxOrder(records,key){
  let max=0;for(const {fields} of records){if(fields[key]===undefined)continue;const v=Number(fields[key]);if(!Number.isFinite(v))throw Error('Неизвестный формат '+key);if(v>max)max=v;}return max;
@@ -33,7 +34,7 @@ export function planRegistration(bytes,{name,destination,platform,arrange=false,
  if(platform!==undefined&&platform!==''&&(typeof platform!=='string'||!/^8\.\d+\.\d+\.\d+$/.test(platform)))throw Error('Некорректная версия платформы.');
  if(typeof destination!=='string'||!w.isAbsolute(destination)||/["\r\n\x00]/.test(destination)||/^\\\\[?.]\\/.test(destination))throw Error('Укажите абсолютный путь к локальной базе.');
  destination=w.normalize(destination);
- const {text,records}=parse(bytes);
+ const {text,records,prefix}=parse(bytes);
  const groups=records.filter(r=>r.name===group&&r.fields.Folder==='/'&&!r.fields.Connect);
  if(groups.length!==1)throw Error('Не найдена единственная существующая группа '+group+'. Список не изменён.');
  const existing=records.filter(r=>{const m=/^File="([^"]+)";?$/i.exec(r.fields.Connect||'');return m&&normalize(m[1])===normalize(destination)});
@@ -52,7 +53,7 @@ export function planRegistration(bytes,{name,destination,platform,arrange=false,
    if(old.fields.Folder!==folder)set('OrderInTree',String(maxOrder(records.filter(r=>r.fields.Folder===folder),'OrderInTree')+256));
    if(platform)set('Version',platform);
    sections[index]=[...lines,...trailing].join('\r\n');
-   const next=Buffer.concat([bom,Buffer.from(sections.join(''),'utf8')]),check=parse(next);
+   const next=Buffer.concat([prefix,Buffer.from(sections.join(''),'utf8')]),check=parse(next);
    if(check.records.length!==records.length||check.records[index].fields.ID!==id||check.records[index].fields.Folder!==folder)throw Error('Не удалось проверить перенос записи.');
    return {already:false,name,destination,id,folder,next};
   }
@@ -106,4 +107,23 @@ export function createRegistrar({file=path.join(process.env.APPDATA||path.join(o
   finally{if(temp)await fs.unlink(temp).catch(()=>{});busy=false;}
  }
  return {register,isBusy:()=>busy};
+}
+
+// A manual launcher operation can arrange an existing record only after EDT proves
+// its exact ID, name and project. Never trust a client-supplied registration ID.
+export async function registerFromPanel(input,{registrar,status,call,readList=()=>fs.readFile(path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'1C','1CEStart','ibases.v8i'))}){
+ const {name,destination,platform,project}=input;
+ if(typeof destination!=='string'||!w.isAbsolute(destination))throw Error('Укажите абсолютный путь к локальной базе.');
+ const safe={name,destination,platform};
+ const {records}=parse(await readList());
+ const existing=records.filter(r=>{const m=/^File="([^"]+)";?$/i.exec(r.fields.Connect||'');return m&&normalize(m[1])===normalize(destination)});
+ if(!existing.length)return registrar.register(safe);
+ if(existing.length!==1||existing[0].name!==String(name||'').trim())throw Error('Существующая запись не соответствует выбранной базе. Список не изменён.');
+ if(existing[0].fields.Folder===folder&&(!platform||existing[0].fields.Version===platform))return registrar.register(safe);
+ const s=await status(project);
+ if(!s.ready||s.project?.id!==project||!s.project?.project)throw Error('Для переноса существующей записи сначала проверьте нужный проект EDT.');
+ const r=await call('get_applications',{projectName:s.project.project});
+ const id=existing[0].fields.ID;
+ if(r.error||r.data?.success!==true||r.data.project!==s.project.project||r.data.inheritedFromProject||!Array.isArray(r.data.applications)||r.data.applications.filter(a=>a.id===id&&a.name===existing[0].name&&a.type==='com.e1c.g5.dt.applications.type.infobase').length!==1)throw Error('EDT не подтвердил идентификатор существующей записи. Список не изменён.');
+ return registrar.register({...safe,arrange:true,applicationId:id});
 }
