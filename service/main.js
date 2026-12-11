@@ -38,9 +38,9 @@ async function processes(){
  const {stdout} = await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',cmd],{encoding:'utf8',timeout:6000,windowsHide:true});
  return JSON.parse(stdout.trim().replace(/^\uFEFF/,'')).map(p=>{const m=String(p.CommandLine||'').match(/(?:^|\s)-data\s+(?:"([^"]+)"|(\S+))/i);return {pid:p.ProcessId,workspace:m?.[1]||m?.[2]||null};});
 }
-async function tcpOpen(){return new Promise(resolve=>{const s=net.createConnection({host:'127.0.0.1',port:config.edtPort});const end=v=>{s.destroy();resolve(v)};s.setTimeout(800);s.once('connect',()=>end(true));s.once('error',()=>end(false));s.once('timeout',()=>end(false));});}
-async function mcpProjects(){
- const url='http://127.0.0.1:'+config.edtPort+'/mcp';
+async function tcpOpen(p){return new Promise(resolve=>{const s=net.createConnection({host:'127.0.0.1',port:p.edtPort});const end=v=>{s.destroy();resolve(v)};s.setTimeout(800);s.once('connect',()=>end(true));s.once('error',()=>end(false));s.once('timeout',()=>end(false));});}
+async function mcpProjects(p){
+ const url='http://127.0.0.1:'+p.edtPort+'/mcp';
  const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
  async function call(msg){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(8000)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('MCP HTTP '+r.status);const t=await r.text();if(!t.trim())return null;const raw=t.trim().startsWith('{')?t:t.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('MCP: неизвестный ответ');const o=JSON.parse(raw);if(o.error)throw Error(o.error.message);return o.result;}
  try {
@@ -54,15 +54,36 @@ async function mcpProjects(){
  } finally { if(headers['Mcp-Session-Id'])fetch(url,{method:'DELETE',headers,signal:AbortSignal.timeout(1000)}).catch(()=>{}); }
 }
 const {status,launch}=createController({projects,same,processes,tcpOpen,mcpProjects,pathsOk:p=>fs.existsSync(edt)&&fs.existsSync(java)&&fs.existsSync(path.join(p.workspace,'.metadata')),startProcess:async p=>{
- const child=spawn(edt,['-data',p.workspace,'-vm',java,'--launcher.appendVmargs','-vmargs','-Djava.library.path=','-Xmx'+config.heapMb+'m'],{detached:true,stdio:'ignore',windowsHide:false});
+ const child=spawn(edt,['-data',p.workspace,'-vm',java,'--launcher.appendVmargs','-vmargs','-Djava.library.path=','-Xmx'+config.heapMb+'m'],{detached:true,stdio:'ignore',windowsHide:false,cwd:p.workspace});
  await new Promise((ok,fail)=>{child.once('spawn',ok);child.once('error',fail);});
  child.unref();return child.pid;
 }});
-const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,config.edtPort);
-const edtRegistrar=createEdtRegistrar({status,call:callEdt});
-const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,config.storagePort),gitClean:createGitCommitter({gitExe:config.gitExe}).clean});
-const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
-const reconnect=createMcpReconnect({status,storageReady:id=>storage.inspect(id)});
+const managers=new Map();
+function context(id){const m=managers.get(id);if(!m)throw Error('Проект не настроен.');return m;}
+function owner(kind,id){
+ for(const m of managers.values()){try{m[kind].get(id);return m[kind];}catch{}}
+ throw Error('Операция не найдена.');
+}
+function previewOwner(id){
+ for(const m of managers.values())if(m.updates.hasPreview(id))return m.updates;
+ throw Error('Предварительная проверка не найдена.');
+}
+function serial(){let tail=Promise.resolve();return fn=>{const task=tail.then(fn,fn);tail=task.catch(()=>{});return task;};}
+const copyLock=serial(),registrationLock=serial();
+const gitClean=createGitCommitter({gitExe:config.gitExe}).clean;
+let manualInFlight=false;
+const anyPreparation=()=>[...managers.values()].some(m=>m.preparation.isBusy());
+const anyJob=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.isBusy()||m.updates.isBusy());
+const anyRunning=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.latest(m.projectId)?.state==='running'||m.updates.latest(m.projectId)?.state==='running');
+for(const p of projects){
+ const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,p.edtPort);
+ const edtRegistrar=createEdtRegistrar({status,call:callEdt});
+ const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,p.storagePort),gitClean});
+ const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
+ const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,copyLock,registrationLock,manualBusy:(resuming=false)=>manualInFlight||(!resuming&&(edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy()))||(!anyPreparation()&&anyRunning())});
+ managers.set(p.id,{projectId:p.id,callEdt,edtRegistrar,storage,updates,preparation});
+}
+const reconnect=createMcpReconnect({status,storageReady:id=>context(id).storage.inspect(id),names:['edt','storagebridge','codepilot1c'],portReady:(p,name)=>name!=='codepilot1c'||tcpOpen({edtPort:p.codepilotPort})});
 const connections=new Map(),connectionRuns=new Map();
 const waiting={ready:false,edtReady:false,pending:false,servers:[],message:'ожидание EDT'};
 function connectionState(id){return connections.get(id)||waiting;}
@@ -78,18 +99,13 @@ let watching=false;
 async function watchEdt(){
  if(watching)return;watching=true;
  try{
-  const ps=await processes();
-  const p=ps.length===1?projects.find(x=>same(x.workspace,ps[0].workspace)):null;
-  for(const other of projects)if(other.id!==p?.id)clearConnection(other.id);
-  if(!p)return;
-  const s=await status(p.id);
-  if(s.ready)queueReconnect(p.id,false,s);else clearConnection(p.id);
+  await Promise.all(projects.map(async p=>{try{const s=await status(p.id);if(s.ready)queueReconnect(p.id,false,s);else clearConnection(p.id);}catch{clearConnection(p.id);}}));
  }catch{}finally{watching=false;}
 }
-let manualInFlight=false;
-const manualBusy=()=>manualInFlight||copies.isBusy()||registrar.isBusy()||edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy();
-const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,manualBusy});
-const mutations=new Set(['/launch','/copy/start','/launcher/register','/edt-registration/start','/storage/start','/storage/resume','/database-update/start','/database-update/resume','/configuration']);
+const manualBusy=()=>manualInFlight||anyJob();
+const destinations=new Map();
+function startPreparation(input,resumeId=null){const p=context(input.project).preparation,key=norm(input.destination);for(const [id,entry] of destinations){if(!context(id).preparation.isBusy())destinations.delete(id);else if(id!==input.project&&(entry===key||entry.startsWith(key+'\\')||key.startsWith(entry+'\\')))throw Error('Эта папка уже используется другой подготовкой.');}if(p.isBusy())throw Error('Подготовка этого проекта уже выполняется.');destinations.set(input.project,key);return (resumeId?p.resume(resumeId,input.password||''):p.start(input)).catch(e=>{destinations.delete(input.project);throw e;});}
+const mutations=new Set(['/copy/start','/launcher/register','/edt-registration/start','/storage/start','/storage/resume','/database-update/start','/database-update/resume','/configuration']);
 async function body(req){let t='';for await(const chunk of req){t+=chunk;if(t.length>32768)throw Error('Request too large')}return JSON.parse(t||'{}')}
 const server=http.createServer(async(req,res)=>{
  let manualLock=false;
@@ -98,13 +114,14 @@ const server=http.createServer(async(req,res)=>{
  try{
  const url=new URL(req.url,'http://127.0.0.1');
  if(req.method==='POST'&&mutations.has(url.pathname)){
-  if(preparation.isBusy()||manualInFlight)return send(409,{error:'Другая операция уже выполняется.'});
+  if(anyPreparation()||manualInFlight)return send(409,{error:'Другая операция уже выполняется.'});
   if(!url.pathname.endsWith('/resume')&&manualBusy())return send(409,{error:'Сначала завершите текущую операцию или проверьте её результат.'});
   manualInFlight=true;manualLock=true;
  }
- if(req.method==='POST'&&url.pathname==='/preparation/start')return send(200,await preparation.start(await body(req)));
- if(req.method==='GET'&&url.pathname==='/preparation/latest')return send(200,{job:preparation.latest()});
- if(req.method==='GET'&&url.pathname.startsWith('/preparation/job/'))return send(200,preparation.get(url.pathname.slice('/preparation/job/'.length)));
+ if(req.method==='POST'&&url.pathname==='/preparation/start')return send(200,await startPreparation(await body(req)));
+ if(req.method==='POST'&&url.pathname==='/preparation/resume'){const b=await body(req),p=owner('preparation',b.id),j=p.get(b.id);return send(200,await startPreparation({project:j.projectId,destination:j.target.destination,password:b.password},b.id));}
+ if(req.method==='GET'&&url.pathname==='/preparation/latest')return send(200,{job:context(url.searchParams.get('project')).preparation.latest()});
+ if(req.method==='GET'&&url.pathname.startsWith('/preparation/job/'))return send(200,owner('preparation',url.pathname.slice('/preparation/job/'.length)).get(url.pathname.slice('/preparation/job/'.length)));
 
  if(req.method==='GET'&&url.pathname==='/health')return send(200,{ok:true});
  if(req.method==='GET'&&url.pathname==='/configuration')return send(200,{saved:loadConfig(),active:config});
@@ -118,22 +135,22 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='POST'&&url.pathname==='/copy/preview')return send(200,await copies.preview(await body(req)));
  if(req.method==='POST'&&url.pathname==='/copy/start')return send(200,await copies.start(await body(req)));
  if(req.method==='GET'&&url.pathname.startsWith('/copy/job/'))return send(200,copies.get(url.pathname.slice(10)));
- if(req.method==='POST'&&url.pathname==='/launcher/register')return send(200,await registerFromPanel(await body(req),{registrar,status,call:callEdt}));
+ if(req.method==='POST'&&url.pathname==='/launcher/register'){const b=await body(req);return send(200,await registerFromPanel(b,{registrar,status,call:context(b.project).callEdt}));}
  if(req.method==='POST'&&url.pathname==='/options/platforms'){const b=await body(req);return send(200,await preferences.list(b.project));}
  if(req.method==='POST'&&url.pathname==='/options/default-platform'){const b=await body(req);return send(200,await preferences.save(b.project,b.version));}
  if(req.method==='POST'&&url.pathname==='/options/users'){const b=await body(req);return send(200,await readUsers(b.destination));}
- if(req.method==='POST'&&url.pathname==='/edt-registration/start')return send(200,await edtRegistrar.start(await body(req)));
- if(req.method==='GET'&&url.pathname.startsWith('/edt-registration/job/'))return send(200,edtRegistrar.get(url.pathname.slice('/edt-registration/job/'.length)));
- if(req.method==='POST'&&url.pathname==='/storage/status')return send(200,await storage.inspect((await body(req)).project));
- if(req.method==='POST'&&url.pathname==='/storage/start')return send(200,await storage.start((await body(req)).project));
- if(req.method==='POST'&&url.pathname==='/storage/latest')return send(200,{job:storage.latest((await body(req)).project)});
- if(req.method==='POST'&&url.pathname==='/storage/resume')return send(200,await storage.resume((await body(req)).id));
- if(req.method==='GET'&&url.pathname.startsWith('/storage/job/'))return send(200,storage.get(url.pathname.slice('/storage/job/'.length)));
- if(req.method==='POST'&&url.pathname==='/database-update/preview')return send(200,await updates.preview(await body(req)));
- if(req.method==='POST'&&url.pathname==='/database-update/start')return send(200,await updates.start((await body(req)).id));
- if(req.method==='POST'&&url.pathname==='/database-update/latest')return send(200,{job:updates.latest((await body(req)).project)});
- if(req.method==='POST'&&url.pathname==='/database-update/resume')return send(200,await updates.resume((await body(req)).id));
- if(req.method==='GET'&&url.pathname.startsWith('/database-update/job/'))return send(200,updates.get(url.pathname.slice('/database-update/job/'.length)));
+ if(req.method==='POST'&&url.pathname==='/edt-registration/start'){const b=await body(req);return send(200,await context(b.project).edtRegistrar.start(b));}
+ if(req.method==='GET'&&url.pathname.startsWith('/edt-registration/job/'))return send(200,owner('edtRegistrar',url.pathname.slice('/edt-registration/job/'.length)).get(url.pathname.slice('/edt-registration/job/'.length)));
+ if(req.method==='POST'&&url.pathname==='/storage/status'){const b=await body(req);return send(200,await context(b.project).storage.inspect(b.project));}
+ if(req.method==='POST'&&url.pathname==='/storage/start'){const b=await body(req);return send(200,await context(b.project).storage.start(b.project));}
+ if(req.method==='POST'&&url.pathname==='/storage/latest'){const b=await body(req);return send(200,{job:context(b.project).storage.latest(b.project)});}
+ if(req.method==='POST'&&url.pathname==='/storage/resume')return send(200,await (async b=>owner('storage',b.id).resume(b.id))(await body(req)));
+ if(req.method==='GET'&&url.pathname.startsWith('/storage/job/'))return send(200,owner('storage',url.pathname.slice('/storage/job/'.length)).get(url.pathname.slice('/storage/job/'.length)));
+ if(req.method==='POST'&&url.pathname==='/database-update/preview')return send(200,await (async b=>context(b.project).updates.preview(b))(await body(req)));
+ if(req.method==='POST'&&url.pathname==='/database-update/start')return send(200,await (async b=>previewOwner(b.id).start(b.id))(await body(req)));
+ if(req.method==='POST'&&url.pathname==='/database-update/latest'){const b=await body(req);return send(200,{job:context(b.project).updates.latest(b.project)});}
+ if(req.method==='POST'&&url.pathname==='/database-update/resume')return send(200,await (async b=>owner('updates',b.id).resume(b.id))(await body(req)));
+ if(req.method==='GET'&&url.pathname.startsWith('/database-update/job/'))return send(200,owner('updates',url.pathname.slice('/database-update/job/'.length)).get(url.pathname.slice('/database-update/job/'.length)));
  return send(404,{error:'not found'});
  }catch(e){send(500,{error:e.message});}finally{if(manualLock)manualInFlight=false;}
 });

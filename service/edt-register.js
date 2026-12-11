@@ -5,10 +5,18 @@ import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {validateDirectory,getPlatforms} from './user-options.js';
 const w=path.win32;
+export function decodeEdtResult(name,r){
+ if(r?.structuredContent!==undefined)return {error:r.isError===true,data:r.structuredContent};
+ const text=r?.content?.find(c=>c.type==='text')?.text;
+ const resource=r?.content?.find(c=>c.type==='resource'&&typeof c.resource?.text==='string'&&c.resource.mimeType==='text/markdown')?.resource?.text;
+ if(r?.isError===true)return {error:true,data:{success:false,error:String(text||resource||'EDT MCP сообщил об ошибке.').slice(0,8000)}};
+ if(name==='get_job_status'&&typeof resource==='string')return {error:false,data:resource};
+ try{return {error:false,data:JSON.parse(text)}}catch{if(name==='get_job_status'&&typeof text==='string')return {error:false,data:text};throw Error('EDT MCP не вернул структурированный результат.');}
+}
 export async function edtCall(name,args,timeout=10000,port=8768){
  const url='http://127.0.0.1:'+port+'/mcp',headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
  async function send(msg,t=10000){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(t)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('EDT MCP HTTP '+r.status);const text=await r.text();if(!text.trim())return null;const raw=text.trim().startsWith('{')?text:text.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('Некорректный ответ EDT MCP.');const response=JSON.parse(raw);if(response.error)throw Error('EDT MCP отклонил запрос.');return response.result;}
- try{const init=await send({id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'xandio-1c-tools',version:'0.5.0'}}});headers['MCP-Protocol-Version']=init.protocolVersion;await send({method:'notifications/initialized'});const r=await send({id:2,method:'tools/call',params:{name,arguments:args}},timeout);let data=r?.structuredContent;if(!data){const t=r?.content?.find(c=>c.type==='text')?.text;try{data=JSON.parse(t);}catch{if(name==='get_job_status'&&typeof t==='string')data=t;else throw Error('EDT MCP не вернул структурированный результат.');}}return {error:r?.isError===true,data};}
+ try{const init=await send({id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'xandio-1c-tools',version:'0.5.0'}}});headers['MCP-Protocol-Version']=init.protocolVersion;await send({method:'notifications/initialized'});const r=await send({id:2,method:'tools/call',params:{name,arguments:args}},timeout);return decodeEdtResult(name,r);}
  finally{if(headers['Mcp-Session-Id'])await fetch(url,{method:'DELETE',headers,signal:AbortSignal.timeout(1000)}).catch(()=>{});}
 }
 async function backupLauncher(){

@@ -83,10 +83,10 @@ export function createUpdateManager({status,call=edtCall,findIds=launcherIds,reg
  async function monitor(j){
   const end=now()+maxWait;let errors=0;
   while(now()<end){try{
-   const r=await call('get_job_status',{jobId:j.edtJobId,waitSeconds:0},12000);if(r.error)throw Error('EDT не вернул статус фоновой задачи.');
+   const r=await call('get_job_status',{jobId:j.edtJobId,waitSeconds:0},12000);if(r.error)throw Error(String(r.data?.error||r.data?.message||'EDT не вернул статус фоновой задачи.').slice(0,2000));
    const p=decodeJob(r.data);if(p.jobId!==j.edtJobId||p.owningTool!=='update_database')throw Error('Ответ относится к другой задаче.');
    j.edtState=p.status;if(p.progress)j.progress=typeof p.progress==='string'?p.progress:JSON.stringify(p.progress);
-   if(p.status==='done'){finishResult(j,p.result,false);return;}
+   if(p.status==='done'){let result=p.result;if(typeof result==='string'){try{result=JSON.parse(result)}catch{}}finishResult(j,result,false);return;}
    if(p.status==='failed'||p.status==='cancelled'){finish(j,'failed','Обновление '+(p.status==='cancelled'?'отменено':'завершилось ошибкой')+': '+String(p.error||p.result?.error||'см. журнал EDT').slice(0,2000));return;}
    if(p.status!=='running')throw Error('Неизвестное состояние фоновой задачи.');
    errors=0;record(j,'poll','EDT выполняет обновление базы…');
@@ -95,5 +95,5 @@ export function createUpdateManager({status,call=edtCall,findIds=launcherIds,reg
   }finish(j,'uncertain','Истекло ожидание. Обновление может продолжаться в EDT.');
  }
  async function resume(id){const j=jobs.get(id);if(!j||j.state!=='uncertain'||!j.edtJobId||active!==id)throw Error('Нет подтверждённого идентификатора фоновой задачи.');j.state='running';delete j.finishedAt;void monitor(j);return get(id);}
- return {preview,start,get,latest,resume,isBusy:()=>!!active};
+ return {preview,start,get,latest,resume,hasPreview:id=>previews.has(id),isBusy:()=>!!active};
 }

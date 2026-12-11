@@ -3,15 +3,15 @@ import path from 'node:path';
 import {waitForReadiness} from './readiness.js';
 const w=path.win32;
 export const steps=[['edt','Проверка EDT'],['copy','Копирование базы'],['edt-register','Подключение к EDT'],['launcher','Регистрация в списке 1С'],['storage','Получение из хранилища'],['update','Обновление базы']];
-export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms,manualBusy=()=>false,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
- const jobs=new Map();let active=null,last=null;
- const get=id=>{const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');return structuredClone(j);};
+export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
+ const jobs=new Map(),optionsById=new Map();let active=null,last=null;
+ const get=id=>{const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');reconcile(j);return structuredClone(j);};
  function event(j,phase,message){if(j.phase===phase&&j.message===message)return;j.phase=phase;j.message=message;j.log.push({at:new Date(now()).toISOString(),phase,message});if(j.log.length>200)j.log.shift();}
- function begin(j,key,message){j.steps.find(s=>s.key===key).state='running';event(j,key,message);}
- function done(j,key,message){j.steps.find(s=>s.key===key).state='succeeded';event(j,key,message);}
+ function begin(j,key,message){const s=j.steps.find(s=>s.key===key);s.state='running';s.startedAt??=new Date(now()).toISOString();delete j.externalJobId;delete j.outcome;event(j,key,message);}
+ function done(j,key,message,at){const s=j.steps.find(s=>s.key===key);s.state='succeeded';s.completedAt=at||new Date(now()).toISOString();event(j,key,message);}
  function redact(s,secret){s=String(s||'Неизвестная ошибка');return secret?s.split(secret).join('[скрыто]'):s;}
  async function waitJob(j,key,initial,getter,secret=''){
-  let r=initial;j.child={step:key,id:r.id};
+  let r=initial;j.child={step:key,id:r.id};(j.children??={})[key]=r.id;
   while(r.state==='running'){
    event(j,key,redact(r.message,secret));
    if(key==='copy'&&r.totalBytes)j.copyProgress={done:r.bytesDone,total:r.totalBytes};
@@ -36,48 +36,99 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   if(user.length>256||/[\x00-\x1f]/.test(user))throw Error('Некорректный пользователь.');
   return {project:input.project,source,destination,name,platform,access,user,setDefault:input.setDefault===true,fullUpdate:input.fullUpdate===true};
  }
+ function stepDone(j,key){return j.steps.find(s=>s.key===key).state==='succeeded';}
+ function eligible(j,key,r){
+  if(!r||r.state!=='succeeded'||r.projectId!==j.projectId)return false;
+  const predecessor=key==='storage'?'launcher':'storage';
+  const start=j.steps.find(s=>s.key===key).startedAt||j.steps.find(s=>s.key===predecessor).completedAt;
+  // Manual work performed after this step began; never adopt a previous project's result.
+  const sameChild=j.children?.[key]===r.id;
+  const later=!!(start&&r.log?.[0]?.at&&Date.parse(r.log[0].at)>=Date.parse(start));
+  if(!sameChild&&!later)return false;
+  if(key==='storage')return Number.isSafeInteger(r.after?.reviewedRevision)&&r.after.reviewedRevision>0&&r.after.observedRevision===r.after.reviewedRevision&&r.after.pendingCount===0;
+  return !!j.applicationId&&r.target?.applicationId===j.applicationId&&r.target.projectId===j.projectId&&w.normalize(r.target.destination).toLowerCase()===w.normalize(j.target.destination).toLowerCase()&&r.stateAfter==='UPDATED';
+ }
+ function reconcile(j){
+  if(j.state!=='failed')return;
+  let changed=false;
+  if(stepDone(j,'launcher')&&!stepDone(j,'storage')){
+   const r=storage.latest?.(j.projectId);
+   if(eligible(j,'storage',r)){j.revision=r.after.reviewedRevision;j.commits=r.commits||[];done(j,'storage','Результат получения подтверждён: '+j.revision,r.finishedAt);changed=true;}
+  }
+  if(stepDone(j,'storage')&&!stepDone(j,'update')){
+   const r=updates.latest?.(j.projectId);
+   if(eligible(j,'update',r)){done(j,'update','Результат обновления подтверждён (UPDATED).',r.finishedAt);changed=true;}
+  }
+  if(j.steps.every(s=>s.state==='succeeded')){j.state='succeeded';event(j,'done','База подготовлена. Готовность подтверждена EDT.');}
+  else if(changed)event(j,j.phase,'Выполненные операции учтены. Можно продолжить подготовку.');
+ }
+ async function resumeChild(j,key,manager,start){
+  const prior=j.children?.[key]?manager.get(j.children[key]):null;
+  if(prior?.state==='succeeded')return prior;
+  if(prior?.state==='uncertain'){if(!manager.resume)throw Error('Сначала подтвердите результат предыдущей операции.');return manager.resume(prior.id);}
+  if(prior?.state==='running')return prior;
+  return start();
+ }
  async function start(input){
   if(active||manualBusy())throw Error('Уже выполняется операция. Дождитесь её завершения.');
   const options=snapshot(input);let password=options.access==='INFOBASE'?String(input.password||''):'';
   if(password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');
-  const id=randomUUID(),j={id,projectId:options.project,target:{source:options.source,destination:options.destination,name:options.name},state:'running',phase:'edt',message:'Проверяем параметры подготовки…',steps:steps.map(([key,label])=>({key,label,state:'pending'})),log:[]};
-  jobs.set(id,j);active=id;last=id;
+  const id=randomUUID(),j={id,projectId:options.project,target:{source:options.source,destination:options.destination,name:options.name},state:'running',phase:'edt',needsPassword:password.length>0,message:'Проверяем параметры подготовки…',steps:steps.map(([key,label])=>({key,label,state:'pending'})),log:[]};
+  jobs.set(id,j);optionsById.set(id,options);active=id;last=id;
+  run(j,options,password);password='';return get(id);
+ }
+ async function resume(id,password=''){
+  const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');reconcile(j);
+  if(j.state==='succeeded')return get(id);
+  if(active||manualBusy(true)||j.state!=='failed')throw Error('Другая операция уже выполняется или подготовка не остановлена.');
+  const options=optionsById.get(id);if(!options)throw Error('Нет параметров предыдущей подготовки.');
+  if(typeof password!=='string'||password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');
+  if(j.needsPassword&&!stepDone(j,'edt-register')&&!password)throw Error('Введите пароль пользователя для продолжения регистрации EDT.');
+  if(j.children?.['edt-register']&&!stepDone(j,'edt-register')){const r=edtRegistrar.get(j.children['edt-register']);if(r.state==='unverified'||['register','verify'].includes(r.phase))throw Error('Предыдущая привязка EDT не подтверждена. Сначала проверьте её вручную.');}
+  if(j.partialPath&&!stepDone(j,'copy'))throw Error('Осталась незавершённая копия. Проверьте её вручную перед новым копированием.');
+  j.state='running';delete j.finishedAt;active=id;last=id;run(j,options,password);return get(id);
+ }
+ function run(j,options,password){
   void(async()=>{
    try{
-    begin(j,'edt','Проверка параметров, источника и EDT…');
+    if(!stepDone(j,'edt'))begin(j,'edt','Проверка параметров, источника и EDT…');
     if(options.platform&&!(await platforms()).some(p=>p.version===options.platform))throw Error('Выбранная платформа не установлена.');
-    await copies.preview(options);
+    if(!stepDone(j,'copy'))await copies.preview(options);
     await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
-    done(j,'edt','EDT и StorageBridge готовы.');
+    if(!stepDone(j,'edt'))done(j,'edt','EDT и StorageBridge готовы.');
+    if(!stepDone(j,'copy')){
     begin(j,'copy','Копирование исходной папки…');
-    await waitJob(j,'copy',await copies.start(options),copies.get);
-    done(j,'copy','Копия базы проверена.');
+    await copyLock(async()=>{await waitJob(j,'copy',await copies.start(options),copies.get);});
+    done(j,'copy','Копия базы проверена.');}
+    if(!stepDone(j,'launcher'))await registrationLock(async()=>{
+    if(!stepDone(j,'edt-register')){
     begin(j,'edt-register','Подключение локальной базы к EDT…');
     // Register in EDT first. Its own launcher entry may then be moved into the chosen group.
     const regInput={...options,password};let reg;
     try{reg=await edtRegistrar.start(regInput);}finally{delete regInput.password;password='';}
     reg=await waitJob(j,'edt-register',reg,edtRegistrar.get);
     j.applicationId=reg.applicationId;j.registrationId=reg.registrationId;
-    done(j,'edt-register','Привязка приложения EDT подтверждена.');
+    j.needsPassword=false;done(j,'edt-register','Привязка приложения EDT подтверждена.');}
     begin(j,'launcher','Проверка записи списка запуска 1С…');
-    const entry=await registrar.register({name:options.name,destination:options.destination,platform:options.platform,registrationId:reg.registrationId,applicationId:reg.applicationId,arrange:true});
+    const entry=await registrar.register({name:options.name,destination:options.destination,platform:options.platform,registrationId:j.registrationId,applicationId:j.applicationId,arrange:true});
     j.backup=entry.backup||null;
     done(j,'launcher',entry.message||'База зарегистрирована.');
+    });
+    if(!stepDone(j,'storage')){
     begin(j,'storage','Получение из хранилища и локальный коммит при необходимости…');
-    const receive=await waitJob(j,'storage',await storage.start(options.project),storage.get);
+    const receive=await waitJob(j,'storage',await resumeChild(j,'storage',storage,()=>storage.start(options.project)),storage.get);
     j.revision=receive.after?.reviewedRevision;j.commits=receive.commits||[];
-    done(j,'storage','Получение подтверждено. Ревизия: '+(j.revision??'—'));
+    done(j,'storage','Получение подтверждено. Ревизия: '+(j.revision??'—'));}
+    if(!stepDone(j,'update')){
     begin(j,'update','Обновление выбранной информационной базы…');
-    const preview=await updates.preview({project:options.project,destination:options.destination,fullUpdate:options.fullUpdate});
-    if(preview.target.applicationId!==j.applicationId)throw Error('Обновление не относится к только что зарегистрированному приложению.');
-    const result=await waitJob(j,'update',await updates.start(preview.id),updates.get);
+    const result=await waitJob(j,'update',await resumeChild(j,'update',updates,async()=>{const preview=await updates.preview({project:options.project,destination:options.destination,fullUpdate:options.fullUpdate});
+    if(preview.target.applicationId!==j.applicationId)throw Error('Обновление не относится к только что зарегистрированному приложению.');return updates.start(preview.id);}),updates.get);
     if(result.stateAfter!=='UPDATED')throw Error('EDT не подтвердил готовность базы.');
-    done(j,'update','Конфигурация базы обновлена (UPDATED).');
+    done(j,'update','Конфигурация базы обновлена (UPDATED).');}
     j.state='succeeded';event(j,'done','База подготовлена. Готовность подтверждена EDT.');
    }catch(e){const current=j.steps.find(s=>s.state==='running');if(current)current.state='failed';j.state='failed';event(j,j.phase,redact(e.message,password));}
    finally{password='';j.finishedAt=new Date(now()).toISOString();active=null;}
   })();
-  return get(id);
  }
- return {start,get,latest:()=>last?get(last):null,isBusy:()=>!!active};
+ return {start,resume,get,latest:()=>last?get(last):null,isBusy:()=>!!active};
 }

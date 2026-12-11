@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-const names=['edt','storagebridge'];
+const defaultNames=['edt','storagebridge'];
 const norm=p=>path.win32.normalize(String(p||'')).replace(/[\\/]+$/,'').toLowerCase();
 export async function resolveHost(){
  const f=path.join(os.homedir(),'.config','openchamber','settings.json');
@@ -9,7 +9,7 @@ export async function resolveHost(){
  if(!Number.isInteger(s.desktopLocalPort)||s.desktopLocalPort<1||s.desktopLocalPort>65535)throw Error('Локальный порт OpenChamber не настроен.');
  return 'http://127.0.0.1:'+s.desktopLocalPort;
 }
-export function createMcpReconnect({getHost=resolveHost,fetchFn=fetch,status,storageReady,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
+export function createMcpReconnect({getHost=resolveHost,fetchFn=fetch,status,storageReady,names=defaultNames,portReady=async()=>true,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
  const active=new Map(),cache=new Map();
  async function request(directory,route,method='GET'){
   const host=new URL(await getHost());
@@ -43,14 +43,14 @@ export function createMcpReconnect({getHost=resolveHost,fetchFn=fetch,status,sto
     for(const x of servers){
      if(x.state==='connected'||x.state==='missing'||x.state==='needs_auth'||x.state==='needs_client_registration'||(!manual&&x.state==='disabled'))continue;
      // Only target the two known servers; never disconnect a working connection.
-     if(!['failed','disconnected','disabled'].includes(x.state))continue;
+     if(!['failed','disconnected','disabled'].includes(x.state)||!await portReady(p,x.name))continue;
      const current=await status(id);
      if(!current.ready||norm(current.project.directory)!==norm(p.directory)||current.processes?.[0]?.pid!==s.processes?.[0]?.pid)throw Error('Рабочая область EDT изменилась.');
      await request(p.directory,'/api/experimental/mcp/'+x.name+'/connect','POST');attempted.push(x.name);
     }
     if(attempted.length){for(let i=0;i<3;i++){servers=await inspect(p);if(servers.every(x=>x.state==='connected'))break;await sleep(600);}}
     const ready=servers.every(x=>x.state==='connected');
-    const result={ready,servers,attempted,message:ready?'EDT и StorageBridge подключены в OpenCode.':'Не все MCP подключены в OpenCode: '+servers.filter(x=>x.state!=='connected').map(x=>x.name+' — '+x.state).join(', ')};
+    const result={ready,servers,attempted,message:ready?'MCP проекта подключены в OpenCode.':'Не все MCP подключены в OpenCode: '+servers.filter(x=>x.state!=='connected').map(x=>x.name+' — '+x.state).join(', ')};
     cache.set(id,{key,at:now(),result});return result;
    }catch(e){return {ready:false,servers:[],message:'Проверка MCP OpenCode: '+String(e.message).slice(0,200)};}
   })();

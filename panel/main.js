@@ -93,9 +93,18 @@
       invalidate();
       sync2();
     });
+    function onProject() {
+      customS = false;
+      customD = false;
+      num.value = "";
+      src.value = "";
+      dst.value = "";
+      $2("registration-name").value = "";
+      defaults();
+    }
     type.addEventListener("change", defaults);
     num.addEventListener("input", defaults);
-    select2.addEventListener("change", defaults);
+    select2.addEventListener("change", onProject);
     manual.addEventListener("click", () => {
       customS = false;
       customD = false;
@@ -136,7 +145,7 @@
         sync2();
       }
     });
-    return { onProject: defaults };
+    return { onProject };
   }
 
   // panel/registration.src.js
@@ -326,6 +335,7 @@
       resume.disabled = busy2;
     }
     function display(j) {
+      if (j.projectId !== select2.value) return;
       job = j;
       msg.textContent = j.message;
       details.textContent = [j.before ? "\u0412\u0435\u0442\u043A\u0430: " + j.before.branch + " \xB7 \u0440\u0435\u0432\u0438\u0437\u0438\u044F \u0434\u043E \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F: " + (j.before.reviewedRevision ?? "\u2014") : "", j.operationId ? "ID StorageBridge: " + j.operationId : "", j.after ? "\u041F\u043E\u0441\u043B\u0435: " + j.after.reviewedRevision + " \xB7 \u043D\u0435\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0430\u043D\u043D\u044B\u0445: " + j.after.pendingCount : "", ...(j.log || []).slice(-12).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
@@ -341,22 +351,31 @@
     }
     function schedule2(id) {
       clearTimeout(timer2);
+      const n = revision;
       timer2 = setTimeout(async () => {
         try {
-          display(await call2("GET", "/storage/job/" + id));
+          const j = await call2("GET", "/storage/job/" + id);
+          if (n === revision) display(j);
         } catch (e) {
-          msg.textContent = "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435. \u041F\u043E\u0432\u0442\u043E\u0440\u044F\u0435\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443.";
-          schedule2(id);
+          if (n === revision) {
+            msg.textContent = "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435. \u041F\u043E\u0432\u0442\u043E\u0440\u044F\u0435\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443.";
+            schedule2(id);
+          }
         }
       }, 2e3);
     }
     async function onProject() {
       const n = ++revision;
-      if (busy2) return;
+      clearTimeout(timer2);
+      busy2 = false;
       job = null;
+      msg.textContent = "";
+      details.textContent = "";
       sync2();
+      const project = select2.value;
+      if (!project) return;
       try {
-        const p = await call2("POST", "/storage/latest", { project: select2.value });
+        const p = await call2("POST", "/storage/latest", { project });
         if (n === revision && p.job) display(p.job);
       } catch (e) {
         if (n === revision) msg.textContent = e.message;
@@ -421,6 +440,7 @@
       sync2();
     }
     function display(j) {
+      if (j.projectId !== select2.value) return;
       job = j;
       msg.textContent = j.message;
       details.textContent = [j.target ? "\u0411\u0430\u0437\u0430: " + j.target.applicationName + "\n\u041F\u0443\u0442\u044C: " + j.target.destination : "", j.edtJobId ? "ID \u0437\u0430\u0434\u0430\u0447\u0438 EDT: " + j.edtJobId : "", j.stateAfter ? "\u0418\u0442\u043E\u0433: " + j.stateAfter : "", j.progress || "", ...(j.log || []).slice(-8).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
@@ -436,23 +456,32 @@
     }
     function schedule2(id) {
       clearTimeout(timer2);
+      const n = revision;
       timer2 = setTimeout(async () => {
         try {
-          display(await call2("GET", "/database-update/job/" + id));
+          const j = await call2("GET", "/database-update/job/" + id);
+          if (n === revision) display(j);
         } catch (e) {
-          msg.textContent = "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435. \u041F\u043E\u0432\u0442\u043E\u0440\u044F\u0435\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443.";
-          schedule2(id);
+          if (n === revision) {
+            msg.textContent = "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435. \u041F\u043E\u0432\u0442\u043E\u0440\u044F\u0435\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443.";
+            schedule2(id);
+          }
         }
       }, 2e3);
     }
     async function onProject() {
       const n = ++revision;
-      reset();
-      if (busy2) return;
+      clearTimeout(timer2);
+      busy2 = false;
       job = null;
+      reset();
+      msg.textContent = "";
+      details.textContent = "";
       sync2();
+      const project = select2.value;
+      if (!project) return;
       try {
-        const p = await call2("POST", "/database-update/latest", { project: select2.value });
+        const p = await call2("POST", "/database-update/latest", { project });
         if (n === revision && p.job) display(p.job);
       } catch (e) {
         if (n === revision) msg.textContent = e.message;
@@ -520,8 +549,8 @@
   function bindEnvironment({ call: call2, log: log2 }) {
     const $2 = (id) => document.getElementById(id);
     const section = $2("environment"), form = $2("environment-fields"), msg = $2("environment-message"), reload = $2("environment-read"), save = $2("environment-save");
-    const globals = [["edtExe", "\u041F\u0443\u0442\u044C \u043A 1cedt.exe"], ["javaExe", "\u041F\u0443\u0442\u044C \u043A javaw.exe"], ["gitExe", "\u041F\u0443\u0442\u044C \u043A git.exe"], ["edtPort", "\u041F\u043E\u0440\u0442 EDT MCP", "number"], ["storagePort", "\u041F\u043E\u0440\u0442 StorageBridge MCP", "number"], ["heapMb", "\u041F\u0430\u043C\u044F\u0442\u044C EDT (\u041C\u0411)", "number"]];
-    const fields = [["name", "\u041D\u0430\u0437\u0432\u0430\u043D\u0438\u0435"], ["directory", "\u041A\u0430\u0442\u0430\u043B\u043E\u0433 \u043F\u0440\u043E\u0435\u043A\u0442\u0430 Git / OpenChamber"], ["workspace", "\u0420\u0430\u0431\u043E\u0447\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C EDT"], ["project", "\u0418\u043C\u044F \u043F\u0440\u043E\u0435\u043A\u0442\u0430 \u0432 EDT"], ["issueRoot", "\u041F\u0430\u043F\u043A\u0430 \u043D\u0435\u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0438\u0439"], ["proposalRoot", "\u041F\u0430\u043F\u043A\u0430 \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u0439"], ["destinationRoot", "\u041F\u0430\u043F\u043A\u0430 \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F"]];
+    const globals = [["edtExe", "\u041F\u0443\u0442\u044C \u043A 1cedt.exe"], ["javaExe", "\u041F\u0443\u0442\u044C \u043A javaw.exe"], ["gitExe", "\u041F\u0443\u0442\u044C \u043A git.exe"], ["heapMb", "\u041F\u0430\u043C\u044F\u0442\u044C EDT (\u041C\u0411)", "number"]];
+    const fields = [["name", "\u041D\u0430\u0437\u0432\u0430\u043D\u0438\u0435"], ["directory", "\u041A\u0430\u0442\u0430\u043B\u043E\u0433 \u043F\u0440\u043E\u0435\u043A\u0442\u0430 Git / OpenChamber"], ["workspace", "\u0420\u0430\u0431\u043E\u0447\u0430\u044F \u043E\u0431\u043B\u0430\u0441\u0442\u044C EDT"], ["project", "\u0418\u043C\u044F \u043F\u0440\u043E\u0435\u043A\u0442\u0430 \u0432 EDT"], ["issueRoot", "\u041F\u0430\u043F\u043A\u0430 \u043D\u0435\u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0438\u0439"], ["proposalRoot", "\u041F\u0430\u043F\u043A\u0430 \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u0439"], ["destinationRoot", "\u041F\u0430\u043F\u043A\u0430 \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F"], ["edtPort", "\u041F\u043E\u0440\u0442 EDT MCP", "number"], ["storagePort", "\u041F\u043E\u0440\u0442 StorageBridge MCP", "number"], ["codepilotPort", "\u041F\u043E\u0440\u0442 CodePilot1C MCP", "number"]];
     let saved = null, busy2 = false;
     function add(parent, id, label, value, type = "text") {
       const l = document.createElement("label");
@@ -542,7 +571,7 @@
         const box = document.createElement("details"), head = document.createElement("summary");
         head.textContent = p.name || p.id;
         box.append(head);
-        for (const [k, l] of fields) add(box, "env-" + p.id + "-" + k, l, p[k]);
+        for (const [k, l, t] of fields) add(box, "env-" + p.id + "-" + k, l, p[k], t);
         form.append(box);
       }
     }
@@ -572,7 +601,7 @@
       if (busy2 || !saved) return;
       setBusy(true);
       try {
-        const config = { projects: saved.projects.map((p) => ({ id: p.id, ...Object.fromEntries(fields.map(([k]) => [k, $2("env-" + p.id + "-" + k).value])) })) };
+        const config = { ...saved, projects: saved.projects.map((p) => ({ id: p.id, ...Object.fromEntries(fields.map(([k, l, t]) => [k, t === "number" ? Number($2("env-" + p.id + "-" + k).value) : $2("env-" + p.id + "-" + k).value])) })) };
         for (const [k, l, t] of globals) config[k] = t === "number" ? Number($2("env-" + k).value) : $2("env-" + k).value;
         const r = await call2("POST", "/configuration", config);
         render(r.saved);
@@ -619,14 +648,15 @@
 
   // panel/preparation.src.js
   function bindPreparation({ call: call2, select: select2, log: log2, onBusy }) {
-    const $2 = (id) => document.getElementById(id), button2 = $2("prepare-start"), notice = $2("prepare-message");
-    let job = null, busy2 = false, timer2 = null, loggedId = "";
+    const $2 = (id) => document.getElementById(id), button2 = $2("prepare-start"), notice = $2("prepare-message"), resume = $2("prepare-resume");
+    let job = null, busy2 = false, timer2 = null, loggedId = "", generation = 0;
     function input() {
       return { project: select2.value, source: $2("copy-source").value.trim(), destination: $2("copy-dest").value.trim(), name: $2("registration-name").value.trim(), platform: $2("edt-platform").value, access: $2("edt-access").value, user: $2("edt-user").value, password: $2("edt-password").value, setDefault: $2("edt-default").checked, fullUpdate: $2("update-full").checked };
     }
     function sync2() {
       const x = input();
       button2.disabled = busy2 || !x.project || !x.source || !x.destination || !x.name;
+      resume.disabled = busy2 || !job || job.state !== "failed";
     }
     function setBusy(v2) {
       if (busy2 !== v2) {
@@ -636,6 +666,7 @@
       sync2();
     }
     function display(j) {
+      if (j.projectId !== select2.value) return;
       job = j;
       $2("preparation-progress").hidden = false;
       $2("prep-target").textContent = j.target.name + " \xB7 " + j.target.destination;
@@ -656,49 +687,91 @@
         bar.max = j.copyProgress.total;
         bar.value = j.copyProgress.done;
       }
-      $2("prep-result").textContent = j.message + (j.state === "failed" ? " \u041F\u043E\u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0435 \u044D\u0442\u0430\u043F\u044B \u043D\u0435 \u0437\u0430\u043F\u0443\u0441\u043A\u0430\u043B\u0438\u0441\u044C. \u041F\u0440\u043E\u0434\u043E\u043B\u0436\u0438\u0442\u044C \u043C\u043E\u0436\u043D\u043E \u0447\u0435\u0440\u0435\u0437 \xAB\u041E\u043F\u0435\u0440\u0430\u0446\u0438\u0438\xBB \u043F\u043E\u0441\u043B\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u0430." : "");
+      $2("prep-result").textContent = j.message + (j.state === "failed" ? " \u0412\u044B\u043F\u043E\u043B\u043D\u0435\u043D\u043D\u044B\u0435 \u044D\u0442\u0430\u043F\u044B \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u044E\u0442\u0441\u044F." : "");
+      resume.hidden = j.state !== "failed";
       $2("prep-details").textContent = [j.applicationId ? "ID EDT: " + j.applicationId : "", j.externalJobId ? "ID \u043E\u043F\u0435\u0440\u0430\u0446\u0438\u0438: " + j.externalJobId : "", j.backup ? "\u0420\u0435\u0437\u0435\u0440\u0432\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.backup : "", j.partialPath ? "\u041D\u0435\u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.partialPath : "", ...(j.log || []).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
       setBusy(j.state === "running");
-      if (j.state === "running") schedule2(j.id);
-      else if (loggedId !== j.id) {
-        loggedId = j.id;
+      if (j.state === "running" || j.state === "failed") schedule2(j.id);
+      if (j.state !== "running" && loggedId !== j.id + ":" + j.state) {
+        loggedId = j.id + ":" + j.state;
         log2(j.message);
       }
     }
     function schedule2(id) {
       clearTimeout(timer2);
+      const g = generation;
       timer2 = setTimeout(async () => {
         try {
-          display(await call2("GET", "/preparation/job/" + id));
+          const j = await call2("GET", "/preparation/job/" + id);
+          if (g === generation) display(j);
         } catch (e) {
-          $2("prep-result").textContent = "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u0435\u043C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0438: " + e.message;
-          schedule2(id);
+          if (g === generation) {
+            $2("prep-result").textContent = "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u0435\u043C \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0438: " + e.message;
+            schedule2(id);
+          }
         }
       }, 2e3);
     }
     async function load() {
+      const g = ++generation, id = select2.value;
+      clearTimeout(timer2);
+      job = null;
+      $2("preparation-progress").hidden = true;
+      setBusy(false);
+      if (!id) return;
       try {
-        const r = await call2("GET", "/preparation/latest");
-        if (r.job) display(r.job);
-        else sync2();
+        const r = await call2("GET", "/preparation/latest?project=" + encodeURIComponent(id));
+        if (g !== generation) return;
+        if (r.job) {
+          const x = r.job.target;
+          if (!$2("copy-dest").value) $2("copy-dest").value = x.destination;
+          if (!$2("copy-source").value) $2("copy-source").value = x.source;
+          if (!$2("registration-name").value) $2("registration-name").value = x.name;
+          display(r.job);
+        } else sync2();
       } catch (e) {
-        notice.textContent = e.message;
+        if (g === generation) notice.textContent = e.message;
       }
     }
     button2.addEventListener("click", async () => {
       if (busy2) return;
       const x = input();
+      ++generation;
+      clearTimeout(timer2);
       setBusy(true);
       notice.textContent = "";
       try {
         const j = await call2("POST", "/preparation/start", x);
-        $2("edt-password").value = "";
+        if (x.project === select2.value) {
+          $2("edt-password").value = "";
+          display(j);
+        }
         delete x.password;
-        display(j);
       } catch (e) {
         delete x.password;
-        notice.textContent = e.message;
-        setBusy(false);
+        if (x.project === select2.value) {
+          notice.textContent = e.message;
+          setBusy(false);
+        }
+      }
+    });
+    resume.addEventListener("click", async () => {
+      if (busy2 || !job || job.state !== "failed") return;
+      const id = job.id, project = select2.value;
+      ++generation;
+      clearTimeout(timer2);
+      setBusy(true);
+      try {
+        const j = await call2("POST", "/preparation/resume", { id, password: $2("edt-password").value });
+        if (project === select2.value) {
+          $2("edt-password").value = "";
+          display(j);
+        }
+      } catch (e) {
+        if (project === select2.value) {
+          notice.textContent = e.message;
+          setBusy(false);
+        }
       }
     });
     for (const id of ["project", "copy-source", "copy-dest", "copy-number", "registration-name", "edt-platform", "edt-access", "edt-user", "edt-password", "copy-type"]) {
@@ -707,6 +780,7 @@
       el2.addEventListener("change", sync2);
       el2.addEventListener("paths-changed", sync2);
     }
+    select2.addEventListener("change", load);
     window.addEventListener("pagehide", () => clearTimeout(timer2));
     sync2();
     return { sync: sync2, load, isBusy: () => busy2 };
@@ -2823,7 +2897,6 @@ ${GUEST_UI_LOOK_CSS}`;
   var updates = bindUpdate({ call, select, log });
   var preparation = bindPreparation({ call, select, log, onBusy: (v2) => {
     prepBusy = v2;
-    $("project-fields").disabled = v2;
     $("work-fields").disabled = v2;
     sync();
     if (!v2) {
@@ -2880,10 +2953,10 @@ ${GUEST_UI_LOOK_CSS}`;
   var connectionTimer = setInterval(refreshConnection, 4e3);
   function sync() {
     const p = projects.find((x) => x.id === select.value);
-    $("workspace").textContent = p?.workspace || "";
+    $("workspace").textContent = p ? p.workspace + " \xB7 MCP " + p.edtPort : "";
     check.disabled = busy || !p;
-    launch.disabled = busy || !last || last.project.id !== p?.id || !last.canLaunch;
-    select.disabled = busy || prepBusy;
+    launch.disabled = busy || prepBusy || !last || last.project.id !== p?.id || !last.canLaunch;
+    select.disabled = busy;
     reconnect.disabled = busy || prepBusy || connectionBusy || !agentEdtReady;
   }
   function show(s) {
@@ -2918,7 +2991,7 @@ ${GUEST_UI_LOOK_CSS}`;
     }, 3e3);
   }
   async function action(route, poll = false) {
-    if (busy || prepBusy || !select.value) return;
+    if (busy || !select.value || prepBusy && route === "/launch") return;
     const id = select.value;
     if (!poll) stopPoll();
     busy = true;
@@ -2939,7 +3012,7 @@ ${GUEST_UI_LOOK_CSS}`;
       busy = false;
       sync();
       const p = projects.find((p2) => norm(p2.directory) === norm(directory));
-      if (!prepBusy && p && p.id !== id && directoryChanged) {
+      if (p && p.id !== id && directoryChanged) {
         directoryChanged = false;
         select.value = p.id;
         copy.onProject();
@@ -2947,7 +3020,7 @@ ${GUEST_UI_LOOK_CSS}`;
         edtRegistration.onProject();
         storage.onProject();
         updates.onProject();
-        preparation.sync();
+        preparation.load();
         last = null;
         sync();
         action("/status");
@@ -3008,7 +3081,7 @@ ${GUEST_UI_LOOK_CSS}`;
   host.onDirectory((d) => {
     directory = d;
     if (!projects.length) return;
-    if (busy || prepBusy) {
+    if (busy) {
       directoryChanged = true;
       return;
     }
@@ -3020,7 +3093,7 @@ ${GUEST_UI_LOOK_CSS}`;
       edtRegistration.onProject();
       storage.onProject();
       updates.onProject();
-      preparation.sync();
+      preparation.load();
       stopPoll();
       last = null;
       oldMessage = "";

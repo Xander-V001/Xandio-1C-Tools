@@ -12,3 +12,13 @@ test('failed operation is not success',async()=>{const {m}=fixture({ops:[op('que
 test('completed but pending objects is uncertain',async()=>{const {m}=fixture({after:snapshot(101,2)});const j=await wait(m,await m.start('salary55'));assert.equal(j.state,'uncertain');await assert.rejects(m.start('salary55'));});
 test('uncertain submission is not retried automatically',async()=>{const {m,calls}=fixture({submitError:true});const j=await wait(m,await m.start('salary55'));assert.equal(j.state,'uncertain');await assert.rejects(m.start('salary55'));assert.equal(calls.filter(x=>x==='receive_changes').length,1);});
 test('resume only polls same operation',async()=>{const {m,calls}=fixture({ops:[op('queued'),op('uncertain'),op('completed')]});let j=await wait(m,await m.start('salary55'));assert.equal(j.state,'uncertain');j=await wait(m,await m.resume(j.id));assert.equal(j.state,'succeeded');assert.equal(calls.filter(x=>x==='receive_changes').length,1);});
+
+test('completed receive waits through EDT busy state and pending objects, no repeated receive',async()=>{
+ let clock=0,submitted=false,checks=0,receives=0;
+ const m=createStorageManager({status:async()=>({ready:true,project:{project}}),now:()=>clock,sleep:async ms=>{clock+=ms},call:async(name)=>{
+  if(name==='list_projects')return [project];
+  if(name==='get_storage_status'){if(!submitted)return snapshot(100);checks++;if(checks===1)throw Error('Нужный проект EDT не готов.');return checks===2?{...snapshot(100,5),observedRevision:101}:snapshot(101);}
+  if(name==='receive_changes'){submitted=true;receives++;return op('completed');}throw Error(name);
+ }});
+ const j=await wait(m,await m.start('salary55'));assert.equal(j.state,'succeeded',j.message);assert.equal(receives,1);assert.equal(checks,3);assert.equal(clock,5000);
+});

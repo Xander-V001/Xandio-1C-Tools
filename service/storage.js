@@ -11,7 +11,7 @@ function summary(s,project){
  if(!s.repository)throw Object.assign(Error('Хранилище для проекта не настроено.'),{code:'STORAGE_CONFIGURATION'});
  return {project,branch:s.branch,observedRevision:s.observedRevision??null,reviewedRevision:s.reviewedRevision??null,pendingCount:s.pendingCount??null};
 }
-export function createStorageManager({status,call=storageCall,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,maxWait=30*60*1000,gitClean}){
+export function createStorageManager({status,call=storageCall,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,maxWait=30*60*1000,verifyWait=5*60*1000,gitClean}){
  const jobs=new Map();let active=null;
  async function context(id){
   if(!ids.includes(id))throw Error('Неизвестный проект.');
@@ -83,10 +83,8 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
    if(op.state==='uncertain'||op.requiresManualRecovery===true){finish(j,'uncertain','uncertain',String(op.detail||'StorageBridge требует ручной проверки.'));return;}
    if(op.state==='completed'){
     if(op.completed!==true){finish(j,'uncertain','verify','Состояние completed не подтверждено флагом завершения.');return;}
-    try{const after=await inspect(j.projectId);j.after=after;
-     if(after.project!==j.before.project||after.branch!==j.before.branch||!Number.isSafeInteger(after.observedRevision)||after.observedRevision<=0||after.observedRevision!==after.reviewedRevision||after.pendingCount!==0||(Number.isSafeInteger(j.before.reviewedRevision)&&after.reviewedRevision<j.before.reviewedRevision)){finish(j,'uncertain','verify','Получение завершилось, но состояние ревизии или ветки не подтверждено.');return;}
-     finish(j,'succeeded','done','Получение подтверждено. Обработанная ревизия: '+after.reviewedRevision+'. Необработанных объектов: 0.');
-    }catch(e){finish(j,'uncertain','verify','Получение завершилось, повторная проверка не удалась: '+e.message);}
+    j.receiveCompleted=true;
+    await verifyCompleted(j);
     return;
    }
    if(!['queued','running'].includes(op.state)){finish(j,'uncertain','poll','Неизвестное состояние StorageBridge.');return;}
@@ -96,10 +94,29 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
    catch(e){if(++errors>=3){finish(j,'uncertain','poll','Не удалось получить состояние операции три раза: '+e.message);return;}record(j,'poll','Временная ошибка проверки. Повторяем только чтение статуса.');}
   }
  }
+ async function verifyCompleted(j){
+  const end=now()+verifyWait;let last='EDT ещё обрабатывает полученные изменения.';
+  do{
+   try{
+    const after=await inspect(j.projectId);j.after=after;
+    if(after.project!==j.before.project||after.branch!==j.before.branch||(Number.isSafeInteger(j.before.reviewedRevision)&&Number.isSafeInteger(after.reviewedRevision)&&after.reviewedRevision<j.before.reviewedRevision)){
+     finish(j,'uncertain','verify','Получение завершилось, но проект, ветка или ревизия изменились.');return;
+    }
+    if(Number.isSafeInteger(after.observedRevision)&&after.observedRevision>0&&after.observedRevision===after.reviewedRevision&&after.pendingCount===0){
+     finish(j,'succeeded','done','Получение подтверждено. Обработанная ревизия: '+after.reviewedRevision+'. Необработанных объектов: 0.');return;
+    }
+    last='Ожидаем обработку полученной ревизии EDT: '+(after.reviewedRevision??'—')+' / '+(after.observedRevision??'—')+', необработанных: '+(after.pendingCount??'—')+'.';
+   }catch(e){if(e.code==='STORAGE_CONFIGURATION'||e.code==='WRONG_PROJECT'){finish(j,'uncertain','verify',e.message);return;}last='Ожидаем готовность EDT после получения: '+e.message;}
+   record(j,'verify',last);
+   if(now()>=end)break;
+   await sleep(Math.min(2500,end-now()));
+  }while(now()<=end);
+  finish(j,'uncertain','verify','Получение завершено, но итоговая проверка ещё не подтверждена: '+last);
+ }
  async function resume(id){
   const j=jobs.get(id);if(!j||j.state!=='uncertain'||!j.operationId||active!==id)throw Error('Нет подтверждённого идентификатора операции для повторной проверки.');
   j.state='running';delete j.finishedAt;
-  void(async()=>{try{await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,'uncertain','poll',e.message);}})();
+  void(async()=>{try{if(j.receiveCompleted)await verifyCompleted(j);else await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,'uncertain','poll',e.message);}})();
   return get(id);
  }
  return {inspect,start,get,latest,resume,isBusy:()=>!!active};

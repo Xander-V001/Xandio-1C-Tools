@@ -9,7 +9,7 @@ const ids=['awards','salary50','salary55'];
 const projectSchema={type:'string',enum:ids,description:'awards = AwardsEDT, salary50 = Зарплата 5.0, salary55 = Зарплата 5.5'};
 const tools=[
  {name:'edt_status',description:'Read the actual EDT workspace and verify the selected project is ready via EDT MCP. Never starts or stops EDT.',inputSchema:{type:'object',properties:{project:projectSchema},required:['project'],additionalProperties:false},annotations:{readOnlyHint:true,idempotentHint:true}},
- {name:'edt_start',description:'Start the selected EDT workspace only if no EDT is running. Returns immediately with current state. Never stops an existing EDT or switches a busy workspace.',inputSchema:{type:'object',properties:{project:projectSchema},required:['project'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true}},
+ {name:'edt_start',description:'Start the selected EDT workspace if its own MCP port is free. Other workspaces may remain open. Never stops an existing EDT.',inputSchema:{type:'object',properties:{project:projectSchema},required:['project'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true}},
  {name:'edt_wait',description:'Wait for the selected EDT project to become ready without starting or stopping anything. Returns status after up to 45 seconds. Call again if still starting.',inputSchema:{type:'object',properties:{project:projectSchema,timeoutSeconds:{type:'integer',minimum:1,maximum:45,default:25}},required:['project'],additionalProperties:false},annotations:{readOnlyHint:true,idempotentHint:true}}
 ];
 export async function resolveHost(){
