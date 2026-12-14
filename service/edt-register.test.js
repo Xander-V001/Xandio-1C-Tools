@@ -50,3 +50,19 @@ test('existing exact EDT app is reconfigured without creating a duplicate and ne
  assert.equal(j.state,'succeeded',j.message);assert.equal(configured,1);assert.equal(j.credentialsVerified,true);assert(!JSON.stringify(j).includes('fixture-secret'));
  }finally{await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100})}
 });
+
+test('explicit Allowed roots refusal is not treated as an uncertain registration',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'xandio-edt-roots-'));try{
+ await fs.writeFile(path.join(root,'1Cv8.1CD'),'fixture');
+ for(const rpc of [false,true]){
+ let submitted=0,checks=0;
+ const denial='infobaseFile is outside Allowed roots or cannot be verified. Choose a directory under Allowed roots in MCP preferences (mcpAllowedRoots).';
+ const reg=createEdtRegistrar({status:async()=>({ready:true,project:{project:'Z50'}}),backup:async()=>'backup',call:async(n)=>{
+ if(n==='get_applications'){checks++;return {data:{success:true,project:'Z50',applications:[]}};}
+ submitted++;if(rpc){const e=Error(denial);e.code='EDT_RPC_ERROR';throw e;}return {error:true,data:{error:denial}};}});
+ let j=await reg.start({project:'salary50',destination:root,name:'Fixture'});
+ for(let i=0;i<100&&j.state==='running';i++){await new Promise(r=>setTimeout(r,5));j=reg.get(j.id);}
+ assert.equal(j.state,'failed',j.message);assert.equal(j.phase,'rejected');assert.match(j.message,/Allowed roots/);assert.equal(submitted,1);assert.equal(checks,1);
+ }
+ }finally{await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100})}
+});

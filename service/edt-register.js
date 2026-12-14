@@ -16,7 +16,7 @@ export function decodeEdtResult(name,r){
 }
 export async function edtCall(name,args,timeout=10000,port=8768){
  const url='http://127.0.0.1:'+port+'/mcp',headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
- async function send(msg,t=10000){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(t)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('EDT MCP HTTP '+r.status);const text=await r.text();if(!text.trim())return null;const raw=text.trim().startsWith('{')?text:text.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('Некорректный ответ EDT MCP.');const response=JSON.parse(raw);if(response.error)throw Error('EDT MCP отклонил запрос.');return response.result;}
+ async function send(msg,t=10000){const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...msg}),signal:AbortSignal.timeout(t)});const sid=r.headers.get('mcp-session-id');if(sid)headers['Mcp-Session-Id']=sid;if(!r.ok)throw Error('EDT MCP HTTP '+r.status);const text=await r.text();if(!text.trim())return null;const raw=text.trim().startsWith('{')?text:text.split(/\r?\n/).find(l=>l.startsWith('data:'))?.slice(5);if(!raw)throw Error('Некорректный ответ EDT MCP.');const response=JSON.parse(raw);if(response.error){const e=Error(String(response.error.message||'EDT MCP отклонил запрос.').slice(0,2000));e.code='EDT_RPC_ERROR';throw e;}return response.result;}
  try{const init=await send({id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'xandio-1c-tools',version:'0.5.0'}}});headers['MCP-Protocol-Version']=init.protocolVersion;await send({method:'notifications/initialized'});const r=await send({id:2,method:'tools/call',params:{name,arguments:args}},timeout);return decodeEdtResult(name,r);}
  finally{if(headers['Mcp-Session-Id'])await fetch(url,{method:'DELETE',headers,signal:AbortSignal.timeout(1000)}).catch(()=>{});}
 }
@@ -29,6 +29,9 @@ async function backupLauncher(){
  if(!(await fs.readFile(backup)).equals(original)||!(await fs.readFile(f)).equals(original))throw Error('Список баз изменился при резервном копировании. Регистрация отменена.');
  return backup;
 }
+function registrationError(value,secret){let s=String(value||'EDT не подтвердил операцию.').slice(0,2000);if(secret)s=s.split(secret).join('[скрыто]');return s;}
+function rootsDenied(s){return /outside Allowed roots or cannot be verified/i.test(s);}
+function rejectRoots(job,hint){job.state='failed';job.phase='rejected';job.message='EDT MCP отклонил регистрацию: путь '+job.destination+' не входит в Allowed roots либо не может быть проверен. В EDT: Параметры → Сервер MCP → Общие → Allowed roots. '+hint;}
 function validateName(s){if(typeof s!=='string'||!s.trim()||s.length>200||/[\r\n[\]\x00-\x1f]/.test(s))throw Error('Укажите корректное название базы.');return s.trim();}
 const norm=p=>w.normalize(p).replace(/[\\]+$/,'').toLowerCase();
 const infobaseType='com.e1c.g5.dt.applications.type.infobase';
@@ -51,7 +54,7 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
  let busy=false;const jobs=new Map();
  async function verifyExisting(job){const proof=await confirmRegistration(job,{status,call,readRecords});if(!proof)return false;Object.assign(job,proof,{bindingConfirmed:true});return true;}
  async function finishBound(job,secret){job.bindingConfirmed=true;job.phase='access';job.message='Настраиваем и проверяем параметры доступа и платформу EDT…';try{const r=await configure(job,secret);job.credentialsVerified=r?.credentialsVerified;job.selectedPlatform=r?.platform||'';if(r?.backup)job.platformBackup=r.backup;job.needsPassword=false;job.state='succeeded';job.phase='done';job.message='База привязана к EDT. Параметры доступа сохранены'+(job.selectedPlatform?', платформа '+job.selectedPlatform+' записана в привязку EDT':'')+'. Успешный вход проверяется при обновлении.';return true;}catch(e){job.state='unverified';job.message=String(e.message||'Не удалось настроить доступ.');if(secret)job.message=job.message.split(secret).join('[скрыто]');return false;}}
- async function recover(job,wait,secret=''){job.phase='verify';job.message='Ответ регистрации не получен. Проверяем привязку без повторной регистрации…';const end=now()+wait;do{let confirmed=false;try{confirmed=await verifyExisting(job);}catch{}if(confirmed)return finishBound(job,secret);if(now()>=end)break;await sleep(Math.min(recoveryInterval,end-now()));}while(now()<=end);job.state='unverified';job.message='EDT пока не подтвердил привязку. Продолжение проверит существующую регистрацию без повторного вызова.';return false;}
+ async function recover(job,wait,secret=''){job.phase='verify';job.message='Ответ регистрации не получен. Проверяем привязку без повторной регистрации…';const end=now()+wait;do{let confirmed=false;try{confirmed=await verifyExisting(job);}catch{}if(confirmed)return finishBound(job,secret);if(now()>=end)break;await sleep(Math.min(recoveryInterval,end-now()));}while(now()<=end);job.state='unverified';job.message='EDT пока не подтвердил привязку. Продолжение проверит существующую регистрацию без повторного вызова.'+(job.registrationError?' Исходная ошибка: '+job.registrationError:'');return false;}
  async function resume(id,password=''){const job=jobs.get(id);if(!job)throw Error('Операция не найдена.');if(job.state==='succeeded')return get(id);if(busy||job.state==='running'||!['register','verify','access'].includes(job.phase)||!job.projectName)throw Error('Регистрация выполняется или не дошла до привязки EDT.');if(typeof password!=='string'||password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');if(job.needsPassword&&!password)throw Error('Введите пароль пользователя для проверки параметров доступа.');busy=true;try{await recover(job,0,job.access==='OS'?'':password);return get(id);}finally{password='';job.finishedAt=new Date(now()).toISOString();busy=false;}}
  async function start(input){
   if(busy)throw Error('Регистрация в EDT уже выполняется.');
@@ -89,13 +92,13 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
     let r;
     let uncertain=false;
     try{r=await call('create_infobase',args,registrationTimeout);}
-    catch{uncertain=true;}
+    catch(e){job.registrationError=registrationError(e.message,secret);if(e.code==='EDT_RPC_ERROR'&&rootsDenied(job.registrationError)){rejectRoots(job,job.registrationError);return;}uncertain=true;}
     finally{delete args.password;}
     if(uncertain){await recover(job,recoveryWait,secret);return;}
     const data=r.data||{};
     if(typeof data.registrationId==='string')job.registrationId=data.registrationId;
     if(typeof data.applicationId==='string')job.applicationId=data.applicationId;
-    if(r.error||data.boundToProject!==true||!job.applicationId){const hint=String(data.error||data.message||data.status||'');await recover(job,/timed.out|timeout|deadline|таймаут|время ожидания/i.test(hint)?recoveryWait:0,secret);return;}
+    if(r.error||data.boundToProject!==true||!job.applicationId){const hint=registrationError(data.error||data.message||data.status,secret);job.registrationError=hint;if(r.error&&rootsDenied(hint)&&!job.applicationId&&!job.registrationId){rejectRoots(job,hint);return;}await recover(job,/timed.out|timeout|deadline|таймаут|время ожидания/i.test(hint)?recoveryWait:0,secret);return;}
     job.phase='verify';job.message='Проверяем идентификатор зарегистрированного приложения…';
     const check=await call('get_applications',{projectName});
     if(check.error||check.data?.success!==true||!check.data.applications?.some(a=>a.id===job.applicationId)){await recover(job,0,secret);return;}
