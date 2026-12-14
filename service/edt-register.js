@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {validateDirectory,getPlatforms} from './user-options.js';
+import {parse} from './launcher.js';
 const w=path.win32;
 export function decodeEdtResult(name,r){
  if(r?.structuredContent!==undefined)return {error:r.isError===true,data:r.structuredContent};
@@ -29,8 +30,28 @@ async function backupLauncher(){
  return backup;
 }
 function validateName(s){if(typeof s!=='string'||!s.trim()||s.length>200||/[\r\n[\]\x00-\x1f]/.test(s))throw Error('Укажите корректное название базы.');return s.trim();}
-export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,platforms=getPlatforms}){
+const norm=p=>w.normalize(p).replace(/[\\]+$/,'').toLowerCase();
+const infobaseType='com.e1c.g5.dt.applications.type.infobase';
+async function launcherRecords(){return parse(await fs.readFile(path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'1C','1CEStart','ibases.v8i'))).records;}
+export async function confirmRegistration(job,{status,call,readRecords=launcherRecords}){
+ const s=await status(job.project);
+ if(!s.ready||!s.project?.project||s.project.project!==job.projectName)throw Error('Нужный проект EDT не готов или изменился.');
+ const records=(await readRecords()).filter(r=>{const m=/^File="([^"]+)";?$/i.exec(r.fields.Connect||'');return m&&norm(m[1])===norm(job.destination);});
+ if(records.length!==1||records[0].name!==job.name||!records[0].fields.ID)return null;
+ const id=records[0].fields.ID;
+ if(job.applicationId&&job.applicationId!==id||job.registrationId&&job.registrationId!==id)return null;
+ const r=await call('get_applications',{projectName:job.projectName},20000);
+ if(r.error||r.data?.success!==true||r.data.project!==job.projectName||r.data.inheritedFromProject||!Array.isArray(r.data.applications))throw Error('Не удалось подтвердить приложения именно выбранного проекта.');
+ const matches=r.data.applications.filter(a=>a.id===id&&a.name===job.name&&a.type===infobaseType);
+ // Only a bound application with a known, usable update state is accepted.
+ if(matches.length!==1||!['UPDATED','INCREMENTAL_UPDATE_REQUIRED','FULL_UPDATE_REQUIRED'].includes(matches[0].updateState))return null;
+ return {applicationId:id,registrationId:id};
+}
+export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,platforms=getPlatforms,readRecords=launcherRecords,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,registrationTimeout=585000,recoveryWait=25*60*1000,recoveryInterval=10000}){
  let busy=false;const jobs=new Map();
+ async function verifyExisting(job){const proof=await confirmRegistration(job,{status,call,readRecords});if(!proof)return false;Object.assign(job,proof,{state:'succeeded',phase:'done',message:'Привязка подтверждена по точному пути и идентификатору EDT. Повторная регистрация не выполнялась.'});return true;}
+ async function recover(job,wait){job.phase='verify';job.message='Ответ регистрации не получен. Проверяем привязку без повторной регистрации…';const end=now()+wait;do{try{if(await verifyExisting(job))return true;}catch{}if(now()>=end)break;await sleep(Math.min(recoveryInterval,end-now()));}while(now()<=end);job.state='unverified';job.message='EDT пока не подтвердил привязку. Продолжение проверит существующую регистрацию без повторного вызова.';return false;}
+ async function resume(id){const job=jobs.get(id);if(!job)throw Error('Операция не найдена.');if(job.state==='succeeded')return get(id);if(busy||job.state==='running'||!['register','verify'].includes(job.phase)||!job.projectName)throw Error('Регистрация выполняется или не дошла до привязки EDT.');busy=true;try{await recover(job,0);return get(id);}finally{job.finishedAt=new Date(now()).toISOString();busy=false;}}
  async function start(input){
   if(busy)throw Error('Регистрация в EDT уже выполняется.');
   const project=input.project,destination=validateDirectory(input.destination),name=validateName(input.name);
@@ -53,7 +74,7 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
    try{
     const before=await status(project);
     if(!before.ready||!before.project?.project)throw Error('Нужный проект EDT не готов. Сначала запустите и проверьте его.');
-    const projectName=before.project.project;
+    const projectName=before.project.project;job.projectName=projectName;
     const existing=await call('get_applications',{projectName});
     if(existing.error||existing.data?.success!==true||!Array.isArray(existing.data.applications))throw Error('Не удалось получить список баз проекта.');
     if(existing.data.applications.some(a=>String(a.name).toLowerCase()===name.toLowerCase()))throw Error('В EDT уже есть приложение с таким названием. Существующую базу не изменяем.');
@@ -64,23 +85,25 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
     const args={projectName,mode:'register',applicationKind:'infobase',infobaseFile:destination,infobaseName:name,setDefault,access};
     if(access==='INFOBASE'&&(user||secret)){args.user=user;args.password=secret;}
     let r;
-    try{r=await call('create_infobase',args,155000);}
-    catch{throw Error('Ответ регистрации EDT не получен. Не повторяйте автоматически: проверьте список приложений EDT.');}
+    let uncertain=false;
+    try{r=await call('create_infobase',args,registrationTimeout);}
+    catch{uncertain=true;}
     finally{delete args.password;secret='';}
+    if(uncertain){await recover(job,recoveryWait);return;}
     const data=r.data||{};
     if(typeof data.registrationId==='string')job.registrationId=data.registrationId;
     if(typeof data.applicationId==='string')job.applicationId=data.applicationId;
-    if(r.error||data.boundToProject!==true||!job.applicationId){job.state='unverified';job.message='EDT не подтвердил привязку. Проверьте список приложений и возможную существующую регистрацию; повторный запуск не выполнялся.';return;}
+    if(r.error||data.boundToProject!==true||!job.applicationId){const hint=String(data.error||data.message||data.status||'');await recover(job,/timed.out|timeout|deadline|таймаут|время ожидания/i.test(hint)?recoveryWait:0);return;}
     job.phase='verify';job.message='Проверяем идентификатор зарегистрированного приложения…';
     const check=await call('get_applications',{projectName});
-    if(check.error||check.data?.success!==true||!check.data.applications?.some(a=>a.id===job.applicationId)){job.state='unverified';job.message='EDT вернул идентификатор, но повторная проверка не подтвердила его. Не повторяйте регистрацию вслепую.';return;}
+    if(check.error||check.data?.success!==true||!check.data.applications?.some(a=>a.id===job.applicationId)){await recover(job,0);return;}
     job.state='succeeded';job.phase='done';job.message='База привязана к проекту EDT. Успешный вход в 1С проверяется отдельно.';
-   }catch(e){job.state='failed';job.message=job.phase==='register'||job.phase==='verify'?'Результат регистрации не подтверждён. Проверьте приложения EDT перед повтором.':e.message;}
+   }catch(e){if(job.phase==='register'||job.phase==='verify'){await recover(job,0);}else{job.state='failed';job.message=e.message;}}
    finally{secret='';job.finishedAt=new Date().toISOString();busy=false;}
   })();
   return {...job};
  }
  function get(id){const j=jobs.get(id);if(!j)throw Error('Операция не найдена.');return {...j};}
  function registrationIds(project,destination){const norm=p=>w.normalize(p).replace(/[\\]+$/,'').toLowerCase();return [...jobs.values()].filter(j=>j.state==='succeeded'&&j.project===project&&norm(j.destination)===norm(destination)&&j.applicationId).map(j=>j.applicationId);}
- return {start,get,registrationIds,isBusy:()=>busy};
+ return {start,resume,get,registrationIds,isBusy:()=>busy};
 }

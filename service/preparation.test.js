@@ -20,3 +20,16 @@ function resumeFixture(){
 }
 test('resume rechecks same uncertain operation, skips confirmed copy and registration',async()=>{const {m,calls}=resumeFixture();let j=await wait(m,await m.start(input));assert.equal(j.state,'failed');j=await wait(m,await m.resume(j.id));assert.equal(j.state,'succeeded',j.message);assert.deepEqual(calls,['preflight','copy','reg','launcher','storage-start','storage-resume','update']);});
 test('manual receive and exact manual update reconcile preparation without repeating writes',async()=>{const {m,calls,manualReceive,manualUpdate}=resumeFixture();let j=await wait(m,await m.start(input));manualReceive();j=m.get(j.id);assert.equal(j.steps.find(s=>s.key==='storage').state,'succeeded');manualUpdate('other');assert.notEqual(m.get(j.id).state,'succeeded');manualUpdate();j=m.get(j.id);assert.equal(j.state,'succeeded');assert(!calls.includes('update'));});
+
+test('resume verifies uncertain EDT registration and skips copy and create_infobase',async()=>{
+ const calls=[];let reg={id:'reg',state:'unverified',phase:'verify',message:'timeout'};
+ const m=createPreparation({status:async()=>({ready:true}),launch:async()=>{throw Error('unexpected launch')},platforms:async()=>[{version:'8.5.1.1'}],sleep:async()=>{},
+ copies:{preview:async()=>{},start:async()=>{calls.push('copy');return {id:'copy',state:'succeeded'}},get:()=>{}},
+ edtRegistrar:{start:async()=>{calls.push('register');return reg},get:()=>reg,resume:async()=>{calls.push('verify');return reg={id:'reg',state:'succeeded',applicationId:'app',registrationId:'app'}}},
+ registrar:{register:async x=>{assert.equal(x.applicationId,'app');calls.push('launcher');return {message:'ok'}}},
+ storage:{inspect:async()=>{},start:async()=>{calls.push('storage');return {id:'storage',state:'succeeded',after:{reviewedRevision:10}}},get:()=>{}},
+ updates:{preview:async()=>({id:'preview',target:{applicationId:'app'}}),start:async()=>{calls.push('update');return {id:'update',state:'succeeded',stateAfter:'UPDATED'}},get:()=>{}}});
+ let j=await wait(m,await m.start(input));assert.equal(j.state,'failed');
+ j=await wait(m,await m.resume(j.id));assert.equal(j.state,'succeeded',j.message);
+ assert.deepEqual(calls,['copy','register','verify','launcher','storage','update']);
+});

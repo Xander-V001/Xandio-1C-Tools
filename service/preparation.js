@@ -83,10 +83,13 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   if(active||manualBusy(true)||j.state!=='failed')throw Error('Другая операция уже выполняется или подготовка не остановлена.');
   const options=optionsById.get(id);if(!options)throw Error('Нет параметров предыдущей подготовки.');
   if(typeof password!=='string'||password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');
+  active=id;
+  try{
+  if(j.children?.['edt-register']&&!stepDone(j,'edt-register')){let r=edtRegistrar.get(j.children['edt-register']);if(r.state==='unverified'||['register','verify'].includes(r.phase)){if(!edtRegistrar.resume)throw Error('Предыдущая привязка EDT не подтверждена.');r=await edtRegistrar.resume(r.id);if(r.state!=='succeeded')throw Error(r.message||'Привязка пока не подтверждена.');}if(r.state==='succeeded'){j.applicationId=r.applicationId;j.registrationId=r.registrationId;j.needsPassword=false;done(j,'edt-register','Существующая привязка EDT подтверждена.');}}
   if(j.needsPassword&&!stepDone(j,'edt-register')&&!password)throw Error('Введите пароль пользователя для продолжения регистрации EDT.');
-  if(j.children?.['edt-register']&&!stepDone(j,'edt-register')){const r=edtRegistrar.get(j.children['edt-register']);if(r.state==='unverified'||['register','verify'].includes(r.phase))throw Error('Предыдущая привязка EDT не подтверждена. Сначала проверьте её вручную.');}
   if(j.partialPath&&!stepDone(j,'copy'))throw Error('Осталась незавершённая копия. Проверьте её вручную перед новым копированием.');
-  j.state='running';delete j.finishedAt;active=id;last=id;run(j,options,password);return get(id);
+  j.state='running';delete j.finishedAt;last=id;run(j,options,password);return get(id);
+  }catch(e){active=null;throw e;}
  }
  function run(j,options,password){
   void(async()=>{
