@@ -22,6 +22,7 @@ export function decodeJob(raw){
  if(!fields.jobId||!fields.owningTool||!fields.status)throw Error('Не удалось разобрать состояние фоновой задачи EDT.');
  const result=/^## Result\s*\r?\n\s*\x60\x60\x60json\s*\r?\n([\s\S]*?)\r?\n\x60\x60\x60/m.exec(raw);
  if(result)fields.result=JSON.parse(result[1]);
+ else {const section=raw.split(/^## Result\s*$/m)[1]?.split(/^## /m)[0]?.trim();if(section?.startsWith('{')){fields.result=JSON.parse(section);}}
  for(const [key,heading] of [['progress','Progress'],['error','Error']]){
   const body=raw.split(new RegExp('^## '+heading+'\\s*$','m'))[1]?.split(/^## /m)[0]?.trim();
   if(body)fields[key]=body.slice(0,8000);

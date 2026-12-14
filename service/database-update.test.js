@@ -31,3 +31,5 @@ test('EDT 2.26.1 embedded Markdown resource is decoded; original platform error 
  assert.equal(decodeEdtResult('get_job_status',{content:[{type:'text',text:raw}]}).data,raw);
  const failure=decodeEdtResult('get_job_status',{isError:true,structuredContent:{success:false,error:'Unknown jobId'}});assert.equal(failure.data.error,'Unknown jobId');
 });
+
+test('EDT job done with bare JSON error preserves authentication failure',()=>{const failure={success:false,project,applicationId:id,error:'Database update failed: Auth fail. Set credentials.',mutationOutcomeUnknown:true};const raw='# Background job: done\n\n| Field | Value |\n| --- | --- |\n| jobId | job-1 |\n| owningTool | update_database |\n| status | done |\n\n## Progress\n\n- step\n\n## Result\n\n'+JSON.stringify(failure);assert.deepEqual(decodeJob(raw).result,failure);});
