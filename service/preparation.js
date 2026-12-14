@@ -3,7 +3,7 @@ import path from 'node:path';
 import {waitForReadiness} from './readiness.js';
 const w=path.win32;
 export const steps=[['edt','Проверка EDT'],['copy','Копирование базы'],['edt-register','Подключение к EDT'],['launcher','Проверка записи в списке 1С'],['storage','Получение из хранилища'],['update','Обновление базы']];
-export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),preflight=async()=>{},checkPlatform=async()=>{},confirmLauncher=x=>registrar.register({...x,arrange:true}),sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
+export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),confirmLauncher=x=>registrar.register({...x,arrange:true}),sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
  const jobs=new Map(),optionsById=new Map();let active=null,last=null;
  const get=id=>{const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');reconcile(j);return structuredClone(j);};
  function event(j,phase,message){if(j.phase===phase&&j.message===message)return;j.phase=phase;j.message=message;j.log.push({at:new Date(now()).toISOString(),phase,message});if(j.log.length>200)j.log.shift();}
@@ -30,11 +30,10 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   const source=String(input.source||'').trim(),destination=String(input.destination||'').trim(),name=String(input.name||'').trim();
   if(!w.isAbsolute(source)||!w.isAbsolute(destination))throw Error('Укажите оба полных пути к базе.');
   if(!name||name.length>200||/[\r\n[\]\x00-\x1f]/.test(name))throw Error('Укажите корректное название базы.');
-  const platform=String(input.platform||'');if(platform&&!/^8\.\d+\.\d+\.\d+$/.test(platform))throw Error('Некорректная версия платформы.');
   const access=input.access||'INFOBASE';if(!['INFOBASE','OS'].includes(access))throw Error('Некорректная авторизация.');
   const user=access==='INFOBASE'?String(input.user||'').trim():'';
   if(user.length>256||/[\x00-\x1f]/.test(user))throw Error('Некорректный пользователь.');
-  return {project:input.project,source,destination,name,platform,access,user,setDefault:input.setDefault===true,fullUpdate:input.fullUpdate===true};
+  return {project:input.project,source,destination,name,access,user,setDefault:input.setDefault===true,fullUpdate:input.fullUpdate===true};
  }
  function stepDone(j,key){return j.steps.find(s=>s.key===key).state==='succeeded';}
  function eligible(j,key,r){
@@ -95,10 +94,8 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   void(async()=>{
    try{
     if(!stepDone(j,'edt'))begin(j,'edt','Проверка параметров, источника и EDT…');
-    if(options.platform&&!(await platforms()).some(p=>p.version===options.platform))throw Error('Выбранная платформа не установлена.');
     if(!stepDone(j,'copy'))await copies.preview(options);
     await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
-    await preflight(options.project,options.platform);
     if(!stepDone(j,'edt'))done(j,'edt','EDT и StorageBridge готовы.');
     if(!stepDone(j,'copy')){
     begin(j,'copy','Копирование исходной папки…');
@@ -111,10 +108,10 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
     const regInput={...options,password};let reg;
     try{reg=await edtRegistrar.start(regInput);}finally{delete regInput.password;password='';}
     reg=await waitJob(j,'edt-register',reg,edtRegistrar.get);
-    j.applicationId=reg.applicationId;j.registrationId=reg.registrationId;j.backup=reg.platformBackup||reg.backup||j.backup||null;
+    j.applicationId=reg.applicationId;j.registrationId=reg.registrationId;j.backup=reg.backup||j.backup||null;
     j.needsPassword=false;done(j,'edt-register','Привязка приложения EDT подтверждена.');}
     begin(j,'launcher','Проверка записи списка запуска 1С…');
-    const entry=await confirmLauncher({name:options.name,destination:options.destination,platform:options.platform,registrationId:j.registrationId||j.applicationId,applicationId:j.applicationId});
+    const entry=await confirmLauncher({name:options.name,destination:options.destination,registrationId:j.registrationId||j.applicationId,applicationId:j.applicationId});
     j.backup=entry.backup||j.backup||null;
     done(j,'launcher',entry.message||'База зарегистрирована.');
     });
@@ -125,7 +122,6 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
     done(j,'storage','Получение подтверждено. Ревизия: '+(j.revision??'—'));}
     if(!stepDone(j,'update')){
     begin(j,'update','Обновление выбранной информационной базы…');
-    const s=await status(options.project);if(options.platform)await checkPlatform({projectName:s.project?.project,registrationId:j.registrationId||j.applicationId,destination:options.destination,name:options.name,platform:options.platform});
     const result=await waitJob(j,'update',await resumeChild(j,'update',updates,async()=>{const preview=await updates.preview({project:options.project,destination:options.destination,fullUpdate:options.fullUpdate});
     if(preview.target.applicationId!==j.applicationId)throw Error('Обновление не относится к только что зарегистрированному приложению.');return updates.start(preview.id);}),updates.get);
     if(result.stateAfter!=='UPDATED')throw Error('EDT не подтвердил готовность базы.');

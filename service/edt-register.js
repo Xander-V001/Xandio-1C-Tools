@@ -50,10 +50,10 @@ export async function confirmRegistration(job,{status,call,readRecords=launcherR
  if(matches.length!==1)return null;
  return {applicationId:id,registrationId:id};
 }
-export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,platforms=getPlatforms,readRecords=launcherRecords,configure=async()=>({}),preflight=async()=>{},reuseExisting=false,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,registrationTimeout=120000,recoveryWait=60000,recoveryInterval=5000}){
+export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,readRecords=launcherRecords,configure=async()=>({}),reuseExisting=false,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,registrationTimeout=120000,recoveryWait=60000,recoveryInterval=5000}){
  let busy=false;const jobs=new Map();
  async function verifyExisting(job){const proof=await confirmRegistration(job,{status,call,readRecords});if(!proof)return false;Object.assign(job,proof,{bindingConfirmed:true});return true;}
- async function finishBound(job,secret){job.bindingConfirmed=true;job.phase='access';job.message='Настраиваем и проверяем параметры доступа и платформу EDT…';try{const r=await configure(job,secret);job.credentialsVerified=r?.credentialsVerified;job.selectedPlatform=r?.platform||'';if(r?.backup)job.platformBackup=r.backup;job.needsPassword=false;job.state='succeeded';job.phase='done';job.message='База привязана к EDT. Параметры доступа сохранены'+(job.selectedPlatform?', платформа '+job.selectedPlatform+' записана в привязку EDT':'')+'. Успешный вход проверяется при обновлении.';return true;}catch(e){job.state='unverified';job.message=String(e.message||'Не удалось настроить доступ.');if(secret)job.message=job.message.split(secret).join('[скрыто]');return false;}}
+ async function finishBound(job,secret){job.bindingConfirmed=true;job.phase='access';job.message='Настраиваем и проверяем параметры доступа EDT…';try{const r=await configure(job,secret);job.credentialsVerified=r?.credentialsVerified;job.needsPassword=false;job.state='succeeded';job.phase='done';job.message='База привязана к EDT. Параметры доступа сохранены. Платформу выбирает EDT. Успешный вход проверяется при обновлении.';return true;}catch(e){job.state='unverified';job.message=String(e.message||'Не удалось настроить доступ.');if(secret)job.message=job.message.split(secret).join('[скрыто]');return false;}}
  async function recover(job,wait,secret=''){job.phase='verify';job.message='Ответ регистрации не получен. Проверяем привязку без повторной регистрации…';const end=now()+wait;do{let confirmed=false;try{confirmed=await verifyExisting(job);}catch{}if(confirmed)return finishBound(job,secret);if(now()>=end)break;await sleep(Math.min(recoveryInterval,end-now()));}while(now()<=end);job.state='unverified';job.message='EDT пока не подтвердил привязку. Продолжение проверит существующую регистрацию без повторного вызова.'+(job.registrationError?' Исходная ошибка: '+job.registrationError:'');return false;}
  async function resume(id,password=''){const job=jobs.get(id);if(!job)throw Error('Операция не найдена.');if(job.state==='succeeded')return get(id);if(busy||job.state==='running'||!['register','verify','access'].includes(job.phase)||!job.projectName)throw Error('Регистрация выполняется или не дошла до привязки EDT.');if(typeof password!=='string'||password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');if(job.needsPassword&&!password)throw Error('Введите пароль пользователя для проверки параметров доступа.');busy=true;try{await recover(job,0,job.access==='OS'?'':password);return get(id);}finally{password='';job.finishedAt=new Date(now()).toISOString();busy=false;}}
  async function start(input){
@@ -64,7 +64,6 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
   if(!['INFOBASE','OS'].includes(access))throw Error('Некорректный тип авторизации.');
   if(input.user!==undefined&&(typeof input.user!=='string'||input.user.length>256||/[\x00-\x1f]/.test(input.user)))throw Error('Некорректное имя пользователя.');
   if(input.password!==undefined&&(typeof input.password!=='string'||input.password.length>1024||input.password.includes('\0')))throw Error('Некорректный пароль.');
-  if(input.platform&&!(await platforms()).some(p=>p.version===input.platform))throw Error('Выбранная платформа не установлена.');
   const base=await fs.lstat(w.join(destination,'1Cv8.1CD')).catch(e=>{if(e.code==='ENOENT')throw Error('Файл 1Cv8.1CD не найден.');throw e});
   if(!base.isFile()||base.isSymbolicLink()||!base.size)throw Error('Файл базы отсутствует или пуст.');
   if(busy)throw Error('Регистрация в EDT уже выполняется.');
@@ -73,12 +72,12 @@ export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,pl
   jobs.set(id,job);
   let secret=access==='INFOBASE'?(input.password||''):'';
   const user=access==='INFOBASE'?(input.user||'').trim():'';
-  const setDefault=input.setDefault===true;Object.assign(job,{platform:input.platform||'',access,user,needsPassword:secret.length>0});
+  const setDefault=input.setDefault===true;Object.assign(job,{access,user,needsPassword:secret.length>0});
   void (async()=>{
    try{
     const before=await status(project);
     if(!before.ready||!before.project?.project)throw Error('Нужный проект EDT не готов. Сначала запустите и проверьте его.');
-    const projectName=before.project.project;job.projectName=projectName;await preflight(project,job.platform);
+    const projectName=before.project.project;job.projectName=projectName;
     const existing=await call('get_applications',{projectName});
     if(existing.error||existing.data?.success!==true||!Array.isArray(existing.data.applications))throw Error('Не удалось получить список баз проекта.');
     const sameName=existing.data.applications.filter(a=>String(a.name).toLowerCase()===name.toLowerCase());

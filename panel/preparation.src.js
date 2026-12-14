@@ -1,7 +1,7 @@
 export function bindPreparation({call,select,log,onBusy}){
  const $=id=>document.getElementById(id),button=$('prepare-start'),notice=$('prepare-message'),resume=$('prepare-resume');
  let job=null,busy=false,timer=null,loggedId='',generation=0;
- function input(){return {project:select.value,source:$('copy-source').value.trim(),destination:$('copy-dest').value.trim(),name:$('registration-name').value.trim(),platform:$('edt-platform').value,access:$('edt-access').value,user:$('edt-user').value,password:$('edt-password').value,setDefault:$('edt-default').checked,fullUpdate:$('update-full').checked};}
+ function input(){return {project:select.value,source:$('copy-source').value.trim(),destination:$('copy-dest').value.trim(),name:$('registration-name').value.trim(),access:$('edt-access').value,user:$('edt-user').value,password:$('edt-password').value,setDefault:$('edt-default').checked,fullUpdate:$('update-full').checked};}
  function sync(){const x=input();button.disabled=busy||!x.project||!x.source||!x.destination||!x.name;resume.disabled=busy||!job||job.state!=='failed';}
  function setBusy(v){if(busy!==v){busy=v;onBusy(v);}sync();}
  function display(j){
@@ -19,7 +19,7 @@ export function bindPreparation({call,select,log,onBusy}){
  async function load(){const g=++generation,id=select.value;clearTimeout(timer);job=null;$('preparation-progress').hidden=true;setBusy(false);if(!id)return;try{const r=await call('GET','/preparation/latest?project='+encodeURIComponent(id));if(g!==generation)return;if(r.job){const x=r.job.target;if(!$('copy-dest').value)$('copy-dest').value=x.destination;if(!$('copy-source').value)$('copy-source').value=x.source;if(!$('registration-name').value)$('registration-name').value=x.name;display(r.job);}else sync();}catch(e){if(g===generation)notice.textContent=e.message;}}
  button.addEventListener('click',async()=>{if(busy)return;const x=input();++generation;clearTimeout(timer);setBusy(true);notice.textContent='';try{const j=await call('POST','/preparation/start',x);if(x.project===select.value){$('edt-password').value='';display(j);}delete x.password;}catch(e){delete x.password;if(x.project===select.value){notice.textContent=e.message;setBusy(false);}}});
  resume.addEventListener('click',async()=>{if(busy||!job||job.state!=='failed')return;const id=job.id,project=select.value;++generation;clearTimeout(timer);setBusy(true);try{const j=await call('POST','/preparation/resume',{id,password:$('edt-password').value});if(project===select.value){$('edt-password').value='';display(j);}}catch(e){if(project===select.value){notice.textContent=e.message;setBusy(false);}}});
- for(const id of ['project','copy-source','copy-dest','copy-number','registration-name','edt-platform','edt-access','edt-user','edt-password','copy-type']){const el=$(id);el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('paths-changed',sync);}
+ for(const id of ['project','copy-source','copy-dest','copy-number','registration-name','edt-access','edt-user','edt-password','copy-type']){const el=$(id);el.addEventListener('input',sync);el.addEventListener('change',sync);el.addEventListener('paths-changed',sync);}
  select.addEventListener('change',load);
  window.addEventListener('pagehide',()=>clearTimeout(timer));sync();return {sync,load,isBusy:()=>busy};
 }

@@ -217,7 +217,7 @@
     async function onProject() {
       const n = ++revision;
       resetUsers();
-      platform.replaceChildren(new Option("\u0410\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 (\u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 EDT)", ""));
+      platform.replaceChildren(new Option("\u0410\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 (\u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0443\u0441\u043A\u0430 1\u0421)", ""));
       try {
         const p = await call2("POST", "/options/platforms", { project: select2.value });
         if (n !== revision) return;
@@ -309,7 +309,7 @@
       busy2 = true;
       sync2();
       try {
-        const r = await call2("POST", "/edt-registration/start", { project: select2.value, destination: dest.value.trim(), name: name.value.trim(), platform: platform.value, access: auth.value, user: auth.value === "INFOBASE" ? user.value : "", password: auth.value === "INFOBASE" ? pwd.value : "", setDefault: primary2.checked });
+        const r = await call2("POST", "/edt-registration/start", { project: select2.value, destination: dest.value.trim(), name: name.value.trim(), access: auth.value, user: auth.value === "INFOBASE" ? user.value : "", password: auth.value === "INFOBASE" ? pwd.value : "", setDefault: primary2.checked });
         job = r.id;
         pwd.value = "";
         note(r.message);
@@ -651,7 +651,7 @@
     const $2 = (id) => document.getElementById(id), button2 = $2("prepare-start"), notice = $2("prepare-message"), resume = $2("prepare-resume");
     let job = null, busy2 = false, timer2 = null, loggedId = "", generation = 0;
     function input() {
-      return { project: select2.value, source: $2("copy-source").value.trim(), destination: $2("copy-dest").value.trim(), name: $2("registration-name").value.trim(), platform: $2("edt-platform").value, access: $2("edt-access").value, user: $2("edt-user").value, password: $2("edt-password").value, setDefault: $2("edt-default").checked, fullUpdate: $2("update-full").checked };
+      return { project: select2.value, source: $2("copy-source").value.trim(), destination: $2("copy-dest").value.trim(), name: $2("registration-name").value.trim(), access: $2("edt-access").value, user: $2("edt-user").value, password: $2("edt-password").value, setDefault: $2("edt-default").checked, fullUpdate: $2("update-full").checked };
     }
     function sync2() {
       const x = input();
@@ -774,7 +774,7 @@
         }
       }
     });
-    for (const id of ["project", "copy-source", "copy-dest", "copy-number", "registration-name", "edt-platform", "edt-access", "edt-user", "edt-password", "copy-type"]) {
+    for (const id of ["project", "copy-source", "copy-dest", "copy-number", "registration-name", "edt-access", "edt-user", "edt-password", "copy-type"]) {
       const el2 = $2(id);
       el2.addEventListener("input", sync2);
       el2.addEventListener("change", sync2);
