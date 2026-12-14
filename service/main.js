@@ -13,6 +13,7 @@ import {createGitCommitter} from './git-commit.js';
 import {createStorageManager} from './storage.js';
 import {createPreferences,readUsers} from './user-options.js';
 import {createEdtRegistrar} from './edt-register.js';
+import {createAccessConfigurator} from './edt-access.js';
 const preferences=createPreferences();
 import {createRegistrar,registerFromPanel} from './launcher.js';
 const registrar=createRegistrar();
@@ -77,10 +78,11 @@ const anyJob=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].som
 const anyRunning=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.latest(m.projectId)?.state==='running'||m.updates.latest(m.projectId)?.state==='running');
 for(const p of projects){
  const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,p.edtPort);
- const edtRegistrar=createEdtRegistrar({status,call:callEdt});
+ const access=createAccessConfigurator({workspace:p.workspace,call:callEdt});
+ const edtRegistrar=createEdtRegistrar({status,call:callEdt,preflight:access.preflight,configure:access.configure,reuseExisting:true});
  const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,p.storagePort),gitClean});
  const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
- const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,copyLock,registrationLock,manualBusy:(resuming=false)=>manualInFlight||(!resuming&&(edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy()))||(!anyPreparation()&&anyRunning())});
+ const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,platforms:getPlatforms,copyLock,registrationLock,preflight:access.preflight,checkPlatform:access.checkPlatform,confirmLauncher:access.confirmLauncher,manualBusy:(resuming=false)=>manualInFlight||(!resuming&&(edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy()))||(!anyPreparation()&&anyRunning())});
  managers.set(p.id,{projectId:p.id,callEdt,edtRegistrar,storage,updates,preparation});
 }
 const reconnect=createMcpReconnect({status,storageReady:id=>context(id).storage.inspect(id),names:['edt','storagebridge','codepilot1c'],portReady:(p,name)=>name!=='codepilot1c'||tcpOpen({edtPort:p.codepilotPort})});
