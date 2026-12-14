@@ -78,7 +78,7 @@ const anyJob=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].som
 const anyRunning=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.latest(m.projectId)?.state==='running'||m.updates.latest(m.projectId)?.state==='running');
 for(const p of projects){
  const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,p.edtPort);
- const access=createAccessConfigurator({workspace:p.workspace,call:callEdt});
+ const access=createAccessConfigurator({workspace:p.workspace,projectName:p.project,call:callEdt});
  const edtRegistrar=createEdtRegistrar({status,call:callEdt,preflight:access.preflight,configure:access.configure,reuseExisting:true});
  const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,p.storagePort),gitClean});
  const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
