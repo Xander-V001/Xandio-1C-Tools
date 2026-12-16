@@ -13,6 +13,7 @@ export async function waitForReadiness({id,status,launch,inspect,sleep,now=Date.
   let s;
   try{s=await status(id);}catch(e){last='Ожидаем ответ EDT: '+e.message;await pause();continue;}
   if(terminal.has(s.state))throw Error(s.message||'Рабочая область EDT не соответствует проекту.');
+  if(s.state==='orphan'&&(launched||seenStarting))throw Error('EDT завершился во время подготовки. Запустите подготовку заново.');
   if(!s.ready&&!launched&&!seenStarting&&s.canLaunch){
    // The launch itself is never retried, even if its response is uncertain.
    launched=true;s=await launch(id);

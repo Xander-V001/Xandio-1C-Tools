@@ -23,3 +23,16 @@ test('distinct project ports permit independent launches and simultaneous ready 
  for(const p of projects){ps.push({pid:starts.indexOf(p.id)+1,workspace:p.workspace});opens.set(p.id,true);mcps.set(p.id,{workspace:p.workspace,projects:[{name:p.project,open:true,state:'ready'}]});}
  const result=await Promise.all(projects.map(p=>c.status(p.id)));assert(result.every(s=>s.ready&&s.processes.length===1));assert.notEqual(result[0].processes[0].pid,result[1].processes[0].pid);
 });
+
+test('confirmed orphan is cleaned only on requested launch; other workspaces stay intact',async()=>{
+ const orphan={pid:44,workspace:'W55'},live={pid:55,workspace:'W50'};let ps=[orphan,live],cleaned=[],starts=0;
+ const c=createController({projects,same:(a,b)=>a===b,processes:async()=>ps,tcpOpen:async()=>false,mcpProjects:async()=>null,pathsOk:()=>true,isOrphan:async(p,x)=>p.id==='salary55'&&x===orphan,cleanupOrphan:async(p,x)=>{cleaned.push(x.pid);ps=ps.filter(y=>y!==x)},startProcess:async()=>++starts});
+ assert.equal((await c.status('salary55')).state,'orphan');assert.deepEqual(cleaned,[]);
+ assert.equal((await c.status('salary50')).state,'starting');
+ await Promise.all([c.launch('salary55'),c.launch('salary55')]);assert.deepEqual(cleaned,[44]);assert.equal(starts,1);assert.deepEqual(ps,[live]);
+});
+test('unproven launcher is never terminated or duplicated',async()=>{
+ let cleaned=0,starts=0;
+ const c=createController({projects,same:(a,b)=>a===b,processes:async()=>[{pid:44,workspace:'W55'}],tcpOpen:async()=>false,mcpProjects:async()=>null,pathsOk:()=>true,isOrphan:async()=>false,cleanupOrphan:async()=>{cleaned++},startProcess:async()=>++starts});
+ assert.equal((await c.launch('salary55')).state,'starting');assert.equal(cleaned,0);assert.equal(starts,0);
+});
