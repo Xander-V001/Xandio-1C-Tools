@@ -738,6 +738,9 @@
       const x = input();
       ++generation;
       clearTimeout(timer2);
+      job = null;
+      loggedId = "";
+      $2("preparation-progress").hidden = true;
       setBusy(true);
       notice.textContent = "";
       try {

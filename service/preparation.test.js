@@ -33,3 +33,5 @@ test('resume verifies uncertain EDT registration and skips copy and create_infob
  j=await wait(m,await m.resume(j.id));assert.equal(j.state,'succeeded',j.message);
  assert.deepEqual(calls,['copy','register','verify','launcher','storage','update']);
 });
+
+test('new preparation discards previous cycle and starts all stages again',async()=>{const {m,calls}=fixture();const first=await wait(m,await m.start(input));const second=await wait(m,await m.start(input));assert.equal(second.state,'succeeded');assert.notEqual(first.id,second.id);assert.throws(()=>m.get(first.id));assert.equal(calls.filter(x=>x==='copy').length,2);assert.equal(calls.filter(x=>x==='storage').length,2);});

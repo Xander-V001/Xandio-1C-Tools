@@ -97,5 +97,5 @@ export function createUpdateManager({status,call=edtCall,findIds=launcherIds,reg
   }finish(j,'uncertain','Истекло ожидание. Обновление может продолжаться в EDT.');
  }
  async function resume(id){const j=jobs.get(id);if(!j||j.state!=='uncertain'||!j.edtJobId||active!==id)throw Error('Нет подтверждённого идентификатора фоновой задачи.');j.state='running';delete j.finishedAt;void monitor(j);return get(id);}
- return {preview,start,get,latest,resume,hasPreview:id=>previews.has(id),isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
+ return {preview,start,get,latest,resume,resetStopped:()=>{for(const [id,j] of jobs)if(j.state!=='running')jobs.delete(id);if(active&&!jobs.has(active))active=null;previews.clear();},hasPreview:id=>previews.has(id),isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
 }

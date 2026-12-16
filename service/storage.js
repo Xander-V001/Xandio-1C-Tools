@@ -120,5 +120,5 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
   void(async()=>{try{if(j.receiveCompleted)await verifyCompleted(j);else await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,e.message.includes('Неизвестный идентификатор операции')?'failed':'uncertain','poll',e.message);}})();
   return get(id);
  }
- return {inspect,start,get,latest,resume,isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
+ return {inspect,start,get,latest,resume,resetStopped:()=>{for(const [id,j] of jobs)if(j.state!=='running')jobs.delete(id);if(active&&!jobs.has(active))active=null;},isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
 }

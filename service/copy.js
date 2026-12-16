@@ -107,6 +107,7 @@ export function createCopyManager({suggest=suggestPaths}={}){
      await fs.rename(p.destination,previous);j.backup=previous;
     }
     try{await fs.rename(staging,p.destination);staging=null;}catch(e){if(previous){try{await fs.rename(previous,p.destination);delete j.backup;}catch(restoreError){throw Error(e.message+'; предыдущая база сохранена: '+previous+'; '+restoreError.message);}}throw e;}
+    if(previous&&input.discardExisting===true){await fs.rm(previous,{recursive:true,force:true});delete j.backup;}
     j.state='succeeded';j.phase='done';j.message='Папка скопирована. Размеры файлов проверены.';
    }catch(e){j.state='failed';j.phase='error';j.message=e.message;if(staging&&await exists(staging).catch(()=>true))j.partialPath=staging;}
    finally{reserved.delete(key);j.finishedAt=new Date().toISOString();}

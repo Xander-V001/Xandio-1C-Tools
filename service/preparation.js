@@ -73,6 +73,8 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   const options=snapshot(input);let password=options.access==='INFOBASE'?String(input.password||''):'';
   if(password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');
   const id=randomUUID(),j={id,projectId:options.project,target:{source:options.source,destination:options.destination,name:options.name},state:'running',phase:'edt',needsPassword:password.length>0,message:'Проверяем параметры подготовки…',steps:steps.map(([key,label])=>({key,label,state:'pending'})),log:[]};
+  jobs.clear();optionsById.clear();
+  storage.resetStopped?.();updates.resetStopped?.();edtRegistrar.resetStopped?.();
   jobs.set(id,j);optionsById.set(id,options);active=id;last=id;
   run(j,options,password);password='';return get(id);
  }
@@ -94,12 +96,12 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   void(async()=>{
    try{
     if(!stepDone(j,'edt'))begin(j,'edt','Проверка параметров, источника и EDT…');
-    if(!stepDone(j,'copy'))await copies.preview({...options,replaceExisting:true});
+    if(!stepDone(j,'copy'))await copies.preview({...options,replaceExisting:true,discardExisting:true});
     await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
     if(!stepDone(j,'edt'))done(j,'edt','EDT и StorageBridge готовы.');
     if(!stepDone(j,'copy')){
     begin(j,'copy','Копирование исходной папки…');
-    await copyLock(async()=>{const result=await waitJob(j,'copy',await copies.start({...options,replaceExisting:true}),copies.get);if(result.backup){j.copyBackup=result.backup;event(j,'copy','Предыдущая копия сохранена: '+result.backup);}});
+    await copyLock(async()=>{const result=await waitJob(j,'copy',await copies.start({...options,replaceExisting:true,discardExisting:true}),copies.get);if(result.backup){j.copyBackup=result.backup;event(j,'copy','Предыдущая копия сохранена: '+result.backup);}});
     done(j,'copy','Копия базы проверена.');}
     if(!stepDone(j,'launcher'))await registrationLock(async()=>{
     if(!stepDone(j,'edt-register')){
