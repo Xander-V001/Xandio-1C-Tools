@@ -689,7 +689,7 @@
       }
       $2("prep-result").textContent = j.message + (j.state === "failed" ? " \u0412\u044B\u043F\u043E\u043B\u043D\u0435\u043D\u043D\u044B\u0435 \u044D\u0442\u0430\u043F\u044B \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u044E\u0442\u0441\u044F." : "");
       resume.hidden = j.state !== "failed";
-      $2("prep-details").textContent = [j.applicationId ? "ID EDT: " + j.applicationId : "", j.externalJobId ? "ID \u043E\u043F\u0435\u0440\u0430\u0446\u0438\u0438: " + j.externalJobId : "", j.backup ? "\u0420\u0435\u0437\u0435\u0440\u0432\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.backup : "", j.partialPath ? "\u041D\u0435\u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.partialPath : "", ...(j.log || []).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
+      $2("prep-details").textContent = [j.applicationId ? "ID EDT: " + j.applicationId : "", j.externalJobId ? "ID \u043E\u043F\u0435\u0440\u0430\u0446\u0438\u0438: " + j.externalJobId : "", j.copyBackup ? "\u041F\u0440\u0435\u0434\u044B\u0434\u0443\u0449\u0430\u044F \u0431\u0430\u0437\u0430: " + j.copyBackup : "", j.backup ? "\u0420\u0435\u0437\u0435\u0440\u0432\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.backup : "", j.partialPath ? "\u041D\u0435\u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u0430\u044F \u043A\u043E\u043F\u0438\u044F: " + j.partialPath : "", ...(j.log || []).map((x) => new Date(x.at).toLocaleTimeString() + " " + x.message)].filter(Boolean).join("\n");
       setBusy(j.state === "running");
       if (j.state === "running" || j.state === "failed") schedule2(j.id);
       if (j.state !== "running" && loggedId !== j.id + ":" + j.state) {

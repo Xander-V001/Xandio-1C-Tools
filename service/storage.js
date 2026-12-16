@@ -50,7 +50,8 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
 
  async function start(projectId){
   if(!ids.includes(projectId))throw Error('Неизвестный проект.');
-  if(active)throw Error('Операция получения уже выполняется или требует проверки результата.');
+  if(active&&jobs.get(active)?.state==='running')throw Error('Операция получения уже выполняется.');
+  if(active){finish(jobs.get(active),'failed','superseded','Предыдущая операция оставлена; запущено новое получение.');active=null;}
   const j={id:randomUUID(),projectId,state:'running',phase:'',message:'',log:[]};jobs.set(j.id,j);active=j.id;
   record(j,'check','Проверяем EDT и состояние хранилища…');
   void (async()=>{
@@ -91,7 +92,7 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
    if(now()>=end){finish(j,'uncertain','poll','Истекло ожидание. Операция может продолжаться в EDT.');return;}
    await sleep(2500);
    try{op=await call('get_operation_status',{operationId:j.operationId});errors=0;}
-   catch(e){if(++errors>=3){finish(j,'uncertain','poll','Не удалось получить состояние операции три раза: '+e.message);return;}record(j,'poll','Временная ошибка проверки. Повторяем только чтение статуса.');}
+   catch(e){if(e.message.includes('Неизвестный идентификатор операции')){finish(j,'failed','poll',e.message);return;}if(++errors>=3){finish(j,'uncertain','poll','Не удалось получить состояние операции три раза: '+e.message);return;}record(j,'poll','Временная ошибка проверки. Повторяем только чтение статуса.');}
   }
  }
  async function verifyCompleted(j){
@@ -116,8 +117,8 @@ export function createStorageManager({status,call=storageCall,sleep=ms=>new Prom
  async function resume(id){
   const j=jobs.get(id);if(!j||j.state!=='uncertain'||!j.operationId||active!==id)throw Error('Нет подтверждённого идентификатора операции для повторной проверки.');
   j.state='running';delete j.finishedAt;
-  void(async()=>{try{if(j.receiveCompleted)await verifyCompleted(j);else await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,'uncertain','poll',e.message);}})();
+  void(async()=>{try{if(j.receiveCompleted)await verifyCompleted(j);else await monitor(j,await call('get_operation_status',{operationId:j.operationId}));}catch(e){finish(j,e.message.includes('Неизвестный идентификатор операции')?'failed':'uncertain','poll',e.message);}})();
   return get(id);
  }
- return {inspect,start,get,latest,resume,isBusy:()=>!!active};
+ return {inspect,start,get,latest,resume,isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
 }

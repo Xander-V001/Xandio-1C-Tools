@@ -56,13 +56,14 @@ export function createUpdateManager({status,call=edtCall,findIds=launcherIds,reg
  function match(a,t){return a?.project===t.projectName&&a.applicationId===t.applicationId&&a.applicationName===t.applicationName;}
  async function checkPreview(t,fullUpdate){const r=await call('update_database',args(t,fullUpdate,false),15000),a=r.data;if(r.error||a?.success!==true||a.action!=='preview'||a.confirmationRequired!==true||!match(a,t)||a.updateType!==(fullUpdate?'FULL':'INCREMENTAL'))throw Error('EDT не подтвердил предварительную проверку выбранной базы: '+String(a?.error||a?.message||'неизвестный ответ').slice(0,1000));return a;}
  async function preview(input){
-  if(active)throw Error('Уже выполняется обновление или требуется проверить его результат.');
+  if(active&&jobs.get(active)?.state==='running')throw Error('Уже выполняется обновление.');
   const target=await resolve(input),fullUpdate=input.fullUpdate===true,p=await checkPreview(target,fullUpdate);
   for(const [k,v] of previews)if(now()-v.at>300000)previews.delete(k);
   const id=randomUUID(),value={id,target,fullUpdate,stateBefore:p.stateBefore,updateType:p.updateType,at:now()};previews.set(id,value);return structuredClone(value);
  }
  async function start(id){
-  if(active)throw Error('Уже выполняется обновление или требуется проверить его результат.');
+  if(active&&jobs.get(active)?.state==='running')throw Error('Уже выполняется обновление.');
+  if(active){finish(jobs.get(active),'failed','Предыдущая операция оставлена; запущено новое обновление.');active=null;}
   const p=previews.get(id);if(!p||now()-p.at>300000)throw Error('Предварительная проверка устарела. Проверьте базу заново.');previews.delete(id);
   const j={id:randomUUID(),projectId:p.target.projectId,target:p.target,fullUpdate:p.fullUpdate,state:'running',phase:'',message:'',log:[]};jobs.set(j.id,j);active=j.id;record(j,'check','Повторно проверяем проект, приложение и предварительный результат…');
   void(async()=>{try{
@@ -96,5 +97,5 @@ export function createUpdateManager({status,call=edtCall,findIds=launcherIds,reg
   }finish(j,'uncertain','Истекло ожидание. Обновление может продолжаться в EDT.');
  }
  async function resume(id){const j=jobs.get(id);if(!j||j.state!=='uncertain'||!j.edtJobId||active!==id)throw Error('Нет подтверждённого идентификатора фоновой задачи.');j.state='running';delete j.finishedAt;void monitor(j);return get(id);}
- return {preview,start,get,latest,resume,hasPreview:id=>previews.has(id),isBusy:()=>!!active};
+ return {preview,start,get,latest,resume,hasPreview:id=>previews.has(id),isBusy:()=>!!active&&jobs.get(active)?.state==='running'};
 }

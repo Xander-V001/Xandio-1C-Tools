@@ -37,6 +37,13 @@ async function inspectTree(root){
 }
 export function createCopyManager({suggest=suggestPaths}={}){
  const jobs=new Map(), reserved=new Set();
+ async function checkReplaceable(destination){
+  const d=await fs.lstat(destination);
+  if(!d.isDirectory()||d.isSymbolicLink())throw Error('Назначение не является обычной папкой базы.');
+  const names=await fs.readdir(destination);
+  if(!names.some(n=>n.toLowerCase()==='1cv8.1cd'))throw Error('В существующей папке нет базы 1С.');
+  if(names.some(n=>/^(?:1cv8.*\.1cl(?:\.cfl)?|1cv8.*\.cfl)$/i.test(n)))throw Error('Закройте существующую базу перед повторным копированием.');
+ }
  async function preview(input){
   const source=abs(input.source,'Источник'),destination=abs(input.destination,'Назначение');
   if(inside(source,destination)||inside(destination,source))throw Error('Источник и назначение совпадают или вложены друг в друга.');
@@ -46,7 +53,10 @@ export function createCopyManager({suggest=suggestPaths}={}){
   if(!ps.isDirectory()||ps.isSymbolicLink())throw Error('Родительская папка назначения должна быть обычной папкой.');
   const realS=await fs.realpath(source), realP=await fs.realpath(parent), realD=win.join(realP,win.basename(destination));
   if(inside(realS,realD)||inside(realD,realS))throw Error('Фактические пути совпадают или вложены друг в друга.');
-  if(await exists(destination))throw Error('Папка назначения уже существует. Выберите другой путь: '+destination);
+  if(await exists(destination)){
+   if(input.replaceExisting!==true)throw Error('Папка назначения уже существует. Выберите другой путь: '+destination);
+   await checkReplaceable(destination);
+  }
   const names=await fs.readdir(source);
   const base=names.find(n=>n.toLowerCase()==='1cv8.1cd');
   if(!base)throw Error('В исходной папке нет 1Cv8.1CD. Укажите папку с файловой базой.');
@@ -89,9 +99,14 @@ export function createCopyManager({suggest=suggestPaths}={}){
     j.phase='verify';j.message='Проверка исходника и назначения…';
     const end=await inspectTree(p.source), initial=new Map(tree.files.map(f=>[f.rel,f]));
     if(end.files.length!==tree.files.length||end.dirs.length!==tree.dirs.length||end.dirs.some(d=>!tree.dirs.includes(d))||end.files.some(f=>{const x=initial.get(f.rel);return !x||x.size!==f.size||x.mtime!==f.mtime}))throw Error('Содержимое источника изменилось во время копирования.');
-    if(await exists(p.destination))throw Error('Папка назначения появилась во время копирования.');
-    // On Windows rename fails when a target directory already exists. Never merge or overwrite files.
-    await fs.rename(staging,p.destination);staging=null;
+    let previous=null;
+    if(await exists(p.destination)){
+     if(input.replaceExisting!==true)throw Error('Папка назначения появилась во время копирования.');
+     await checkReplaceable(p.destination);
+     previous=p.destination+'.backup-'+id;
+     await fs.rename(p.destination,previous);j.backup=previous;
+    }
+    try{await fs.rename(staging,p.destination);staging=null;}catch(e){if(previous){try{await fs.rename(previous,p.destination);delete j.backup;}catch(restoreError){throw Error(e.message+'; предыдущая база сохранена: '+previous+'; '+restoreError.message);}}throw e;}
     j.state='succeeded';j.phase='done';j.message='Папка скопирована. Размеры файлов проверены.';
    }catch(e){j.state='failed';j.phase='error';j.message=e.message;if(staging&&await exists(staging).catch(()=>true))j.partialPath=staging;}
    finally{reserved.delete(key);j.finishedAt=new Date().toISOString();}
