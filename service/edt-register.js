@@ -41,14 +41,17 @@ export async function confirmRegistration(job,{status,call,readRecords=launcherR
  if(!s.ready||!s.project?.project||s.project.project!==job.projectName)throw Error('Нужный проект EDT не готов или изменился.');
  const records=(await readRecords()).filter(r=>{const m=/^File="([^"]+)";?$/i.exec(r.fields.Connect||'');return m&&norm(m[1])===norm(job.destination);});
  if(records.length!==1||records[0].name!==job.name||!records[0].fields.ID)return null;
- const id=records[0].fields.ID;
- if(job.applicationId&&job.applicationId!==id||job.registrationId&&job.registrationId!==id)return null;
+ const registrationId=records[0].fields.ID;
+ // A trusted pair from create_infobase can have distinct handles. Without
+ // that pair, keep requiring exact ID equality rather than matching by name.
+ if((job.registrationId||job.applicationId||registrationId)!==registrationId)return null;
+ const applicationId=job.applicationId||registrationId;
  const r=await call('get_applications',{projectName:job.projectName},20000);
  if(r.error||r.data?.success!==true||r.data.project!==job.projectName||r.data.inheritedFromProject||!Array.isArray(r.data.applications))throw Error('Не удалось подтвердить приложения именно выбранного проекта.');
- const matches=r.data.applications.filter(a=>a.id===id&&a.name===job.name&&a.type===infobaseType);
+ const matches=r.data.applications.filter(a=>a.id===applicationId&&a.name===job.name&&a.type===infobaseType);
  // Binding is independent of authentication and update readiness.
  if(matches.length!==1)return null;
- return {applicationId:id,registrationId:id};
+ return {applicationId,registrationId};
 }
 export function createEdtRegistrar({status,call=edtCall,backup=backupLauncher,readRecords=launcherRecords,configure=async()=>({}),reuseExisting=false,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,registrationTimeout=120000,recoveryWait=60000,recoveryInterval=5000}){
  let busy=false;const jobs=new Map();
