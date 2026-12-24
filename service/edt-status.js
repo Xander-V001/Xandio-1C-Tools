@@ -57,6 +57,6 @@ export async function mcpProjects(p,request=fetch){
   const result=await call({id:2,method:'tools/call',params:{name:'list_projects',arguments:{format:'json'}}});
   const {data,error}=decodeEdtResult('list_projects',result);
   if(error||!data?.success||!Array.isArray(data.projects))throw Error(String(data?.error||data?.message||'MCP не вернул список проектов').slice(0,1000));
-  return {workspace:data.workspacePath,projects:data.projects.map(p=>({name:p.name,state:p.state,open:p.open})),server:init.serverInfo?.name,version:init.serverInfo?.version};
+  return {workspace:data.workspacePath,projects:data.projects.map(p=>({name:p.name,state:p.state,open:p.open,edtProject:p.edtProject,natures:p.natures})),server:init.serverInfo?.name,version:init.serverInfo?.version};
  } finally { if(headers['Mcp-Session-Id'])request(url,{method:'DELETE',headers,signal:AbortSignal.timeout(1000)}).catch(()=>{}); }
 }

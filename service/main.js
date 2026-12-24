@@ -22,6 +22,7 @@ const copies=createCopyManager({suggest:input=>suggestPaths(input,config)});
 import {createController} from './core.js';
 import {confirmedOrphan} from './edt-lifecycle.js';
 import {listenerWorkspace,mcpProjects,processes,tcpOpen} from './edt-status.js';
+import {createOtherProjectGuard} from './edt-existing.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -66,13 +67,14 @@ let manualInFlight=false;
 const anyPreparation=()=>[...managers.values()].some(m=>m.preparation.isBusy());
 const anyJob=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.isBusy()||m.updates.isBusy());
 const anyRunning=()=>copies.isBusy()||registrar.isBusy()||[...managers.values()].some(m=>m.edtRegistrar.isBusy()||m.storage.latest(m.projectId)?.state==='running'||m.updates.latest(m.projectId)?.state==='running');
+const checkOtherProjects=createOtherProjectGuard({projects,status,tcpOpen,same,call:(p,name,args)=>edtCall(name,args,10000,p.edtPort)});
 for(const p of projects){
  const callEdt=(name,args,timeout)=>edtCall(name,args,timeout,p.edtPort);
  const access=createAccessConfigurator({call:callEdt});
- const edtRegistrar=createEdtRegistrar({status,call:callEdt,configure:access.configure,reuseExisting:true});
+ const edtRegistrar=createEdtRegistrar({status,call:callEdt,configure:access.configure,reuseExisting:true,launcher:registrar,checkOtherProjects});
  const storage=createStorageManager({status,call:(name,args,timeout)=>storageCall(name,args,timeout,p.storagePort),gitClean});
  const updates=createUpdateManager({status,call:callEdt,registrationIds:edtRegistrar.registrationIds,storageLatest:storage.latest});
- const preparation=createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,copyLock,registrationLock,confirmLauncher:access.confirmLauncher,manualBusy:()=>manualInFlight||edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy()});
+ const preparation=createPreparation({status,launch,copies,edtRegistrar,storage,updates,copyLock,registrationLock,confirmLauncher:access.confirmLauncher,manualBusy:()=>manualInFlight||edtRegistrar.isBusy()||storage.isBusy()||updates.isBusy()});
  managers.set(p.id,{projectId:p.id,callEdt,edtRegistrar,storage,updates,preparation});
 }
 const reconnect=createMcpReconnect({status,storageReady:id=>context(id).storage.inspect(id),names:['edt','storagebridge','codepilot1c'],portReady:(p,name)=>name!=='codepilot1c'||tcpOpen({edtPort:p.codepilotPort})});

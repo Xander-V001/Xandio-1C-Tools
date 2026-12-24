@@ -1,9 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {waitForReadiness} from './readiness.js';
+import {confirmLauncherRegistration} from './edt-access.js';
 const w=path.win32;
 export const steps=[['edt','Проверка EDT'],['copy','Копирование базы'],['edt-register','Подключение к EDT'],['launcher','Проверка записи в списке 1С'],['storage','Получение из хранилища'],['update','Обновление базы']];
-export function createPreparation({status,launch,copies,registrar,edtRegistrar,storage,updates,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),confirmLauncher=x=>registrar.register({...x,arrange:true}),sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
+export function createPreparation({status,launch,copies,edtRegistrar,storage,updates,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),confirmLauncher=confirmLauncherRegistration,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
  const jobs=new Map(),optionsById=new Map();let active=null,last=null;
  const get=id=>{const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');reconcile(j);return structuredClone(j);};
  function event(j,phase,message){if(j.phase===phase&&j.message===message)return;j.phase=phase;j.message=message;j.log.push({at:new Date(now()).toISOString(),phase,message});if(j.log.length>200)j.log.shift();}
@@ -36,6 +37,11 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   return {project:input.project,source,destination,name,access,user,setDefault:input.setDefault===true,fullUpdate:input.fullUpdate===true};
  }
  function stepDone(j,key){return j.steps.find(s=>s.key===key).state==='succeeded';}
+ function successMessage(j){
+  const launcher=j.launcherSource==='reuse'?' Использована существующая запись списка запуска.':
+   j.launcherSource==='replace'?' При переподключении сохранены имя и параметры найденной записи списка запуска.':'';
+  return 'База «'+j.target.name+'» подготовлена. Готовность подтверждена EDT.'+launcher;
+ }
  function eligible(j,key,r){
   if(!r||r.state!=='succeeded'||r.projectId!==j.projectId)return false;
   const predecessor=key==='storage'?'launcher':'storage';
@@ -58,7 +64,7 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
    const r=updates.latest?.(j.projectId);
    if(eligible(j,'update',r)){done(j,'update','Результат обновления подтверждён (UPDATED).',r.finishedAt);changed=true;}
   }
-  if(j.steps.every(s=>s.state==='succeeded')){j.state='succeeded';event(j,'done','База подготовлена. Готовность подтверждена EDT.');}
+  if(j.steps.every(s=>s.state==='succeeded')){j.state='succeeded';event(j,'done',successMessage(j));}
   else if(changed)event(j,j.phase,'Выполненные операции учтены. Можно продолжить подготовку.');
  }
  async function resumeChild(j,key,manager,start){
@@ -86,18 +92,39 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
   if(typeof password!=='string'||password.length>1024||password.includes('\0'))throw Error('Некорректный пароль.');
   active=id;
   try{
-  if(j.children?.['edt-register']&&!stepDone(j,'edt-register')){let r=edtRegistrar.get(j.children['edt-register']);if(r.state==='unverified'||['register','verify','access'].includes(r.phase)){if(!edtRegistrar.resume)throw Error('Предыдущая привязка EDT не подтверждена.');r=await registrationLock(()=>edtRegistrar.resume(r.id,password));if(r.state!=='succeeded')throw Error(r.message||'Привязка пока не подтверждена.');}if(r.state==='succeeded'){j.applicationId=r.applicationId;j.registrationId=r.registrationId;j.needsPassword=false;done(j,'edt-register','Существующая привязка EDT подтверждена.');}}
+   if(j.children?.['edt-register']&&!stepDone(j,'edt-register')){
+    let r=edtRegistrar.get(j.children['edt-register']);
+    if(['delete-uncertain','replacement-blocked'].includes(r.phase))throw Error(r.message);
+    if(r.state==='unverified'||['register','verify','access'].includes(r.phase)){
+     if(!edtRegistrar.resume)throw Error('Предыдущая привязка EDT не подтверждена.');
+     r=await registrationLock(()=>edtRegistrar.resume(r.id,password));
+     if(r.state!=='succeeded')throw Error(r.message||'Привязка пока не подтверждена.');
+    }
+    // An explicit no-duplicate refusal is terminal: run the step again with a fresh path check.
+    if(r.state==='succeeded')acceptRegistration(j,r);
+   }
   if(j.needsPassword&&!stepDone(j,'edt-register')&&!password)throw Error('Введите пароль пользователя для продолжения регистрации EDT.');
   if(j.partialPath&&!stepDone(j,'copy'))throw Error('Осталась незавершённая копия. Проверьте её вручную перед новым копированием.');
   j.state='running';delete j.finishedAt;last=id;run(j,options,password);return get(id);
   }catch(e){active=null;throw e;}
+ }
+ function acceptRegistration(j,reg){
+  j.applicationId=reg.applicationId;j.registrationId=reg.registrationId;j.backup=reg.backup||j.backup||null;
+  j.target.name=reg.name||j.target.name;j.needsPassword=false;
+  done(j,'edt-register','База «'+j.target.name+'» подключена к EDT.');
  }
  function run(j,options,password){
   void(async()=>{
    try{
     if(!stepDone(j,'edt'))begin(j,'edt','Проверка параметров, источника и EDT…');
     if(!stepDone(j,'copy'))await copies.preview({...options,replaceExisting:true,discardExisting:true});
-    await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
+     const current=await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
+     const plan=!stepDone(j,'edt-register')?await edtRegistrar.preflight?.(options,current):undefined;
+     if(plan){
+      j.launcherSource=plan.kind;
+      j.target.name=plan.entry?.name||options.name;
+      if(plan.entry)event(j,stepDone(j,'copy')?'edt-register':'edt','Найдена запись списка запуска «'+plan.entry.name+'». '+(plan.kind==='reuse'?'Используем существующую привязку.':'Сохраним имя и параметры при переподключении.'));
+     }
     if(!stepDone(j,'edt'))done(j,'edt','EDT и StorageBridge готовы.');
     if(!stepDone(j,'copy')){
     begin(j,'copy','Копирование исходной папки…');
@@ -106,14 +133,12 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
     if(!stepDone(j,'launcher'))await registrationLock(async()=>{
     if(!stepDone(j,'edt-register')){
     begin(j,'edt-register','Подключение локальной базы к EDT…');
-    // Register in EDT first. Its own launcher entry may then be moved into the chosen group.
-    const regInput={...options,password};let reg;
-    try{reg=await edtRegistrar.start(regInput);}finally{delete regInput.password;password='';}
-    reg=await waitJob(j,'edt-register',reg,edtRegistrar.get);
-    j.applicationId=reg.applicationId;j.registrationId=reg.registrationId;j.backup=reg.backup||j.backup||null;
-    j.needsPassword=false;done(j,'edt-register','Привязка приложения EDT подтверждена.');}
+     const regInput={...options,password};let reg;
+     try{reg=await edtRegistrar.start(regInput,plan);}finally{delete regInput.password;password='';}
+     reg=await waitJob(j,'edt-register',reg,edtRegistrar.get);
+     acceptRegistration(j,reg);}
     begin(j,'launcher','Проверка записи списка запуска 1С…');
-    const entry=await confirmLauncher({name:options.name,destination:options.destination,registrationId:j.registrationId||j.applicationId,applicationId:j.applicationId});
+     const entry=await confirmLauncher({name:j.target.name,destination:options.destination,registrationId:j.registrationId||j.applicationId,applicationId:j.applicationId});
     j.backup=entry.backup||j.backup||null;
     done(j,'launcher',entry.message||'База зарегистрирована.');
     });
@@ -128,7 +153,7 @@ export function createPreparation({status,launch,copies,registrar,edtRegistrar,s
     if(preview.target.applicationId!==j.applicationId)throw Error('Обновление не относится к только что зарегистрированному приложению.');return updates.start(preview.id);}),updates.get);
     if(result.stateAfter!=='UPDATED')throw Error('EDT не подтвердил готовность базы.');
     done(j,'update','Конфигурация базы обновлена (UPDATED).');}
-    j.state='succeeded';event(j,'done','База подготовлена. Готовность подтверждена EDT.');
+     j.state='succeeded';event(j,'done',successMessage(j));
    }catch(e){const current=j.steps.find(s=>s.state==='running');if(current)current.state='failed';j.state='failed';event(j,j.phase,redact(e.message,password));}
    finally{password='';j.finishedAt=new Date(now()).toISOString();active=null;}
   })();
