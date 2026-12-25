@@ -139,6 +139,14 @@ function planEntryUpdate(bytes,{destination,entry,registrationId},preserve){
  if(verified.length!==records.length||!sameEntry(verified[recordIndex],expected))throw Error('Не удалось проверить сохранённые параметры записи.');
  return {...result,already:false,next};
 }
+function planRemoval(bytes,{destination,entries}){
+ const {text,records,prefix}=parse(bytes),sections=text.split(/(?=^\[)/m),head=Number(!sections[0].trim());
+ const drop=new Set(records.filter(r=>matchesDestination(r,destination)&&entries.some(e=>sameEntry(r,e))));
+ if(drop.size!==entries.length||sections.length!==records.length+head)throw Error('Лишние записи списка запуска изменились. Список не изменён.');
+ const next=Buffer.concat([prefix,Buffer.from(sections.filter((_,i)=>!drop.has(records[i-head])).join(''),'utf8')]);
+ if(parse(next).records.length!==records.length-drop.size)throw Error('Не удалось проверить список без лишних записей.');
+ return {next,destination};
+}
 async function launcherClosed(){
  const cmd="@(Get-CimInstance Win32_Process -Filter \"Name='1cv8s.exe' OR Name='1cestart.exe' OR Name='1cv8c.exe'\" | Where-Object {$_.Name -ne '1cv8c.exe'}).Count";
  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',cmd],{timeout:6000,windowsHide:true});
@@ -180,6 +188,7 @@ export function createRegistrar({file=path.join(process.env.APPDATA||path.join(o
   register:input=>change(input,planRegistration,{checkBase:true,unchanged:'База уже зарегистрирована.',saved:'База зарегистрирована.'}),
   restoreEntry:input=>change(input,planEntryUpdate,{checkBase:true,unchanged:'Исходная запись уже присутствует.',saved:'Исходная запись восстановлена.'}),
   preserveEntry:input=>change(input,(bytes,args)=>planEntryUpdate(bytes,args,true),{unchanged:'Исходные параметры уже сохранены.',saved:'Исходные параметры записи сохранены.'}),
+  removeEntries:input=>change(input,planRemoval,{saved:'Лишние записи убраны.'}),
   isBusy:()=>busy
  };
 }

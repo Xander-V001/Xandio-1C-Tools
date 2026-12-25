@@ -4,7 +4,7 @@ import {waitForReadiness} from './readiness.js';
 import {confirmLauncherRegistration} from './edt-access.js';
 const w=path.win32;
 export const steps=[['edt','Проверка EDT'],['copy','Копирование базы'],['edt-register','Подключение к EDT'],['launcher','Проверка записи в списке 1С'],['storage','Получение из хранилища'],['update','Обновление базы']];
-export function createPreparation({status,launch,copies,edtRegistrar,storage,updates,manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),confirmLauncher=confirmLauncherRegistration,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
+export function createPreparation({status,launch,copies,edtRegistrar,storage,updates,launcher,closeLauncher=async()=>[],manualBusy=()=>false,copyLock=fn=>fn(),registrationLock=fn=>fn(),confirmLauncher=confirmLauncherRegistration,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}){
  const jobs=new Map(),optionsById=new Map();let active=null,last=null;
  const get=id=>{const j=jobs.get(id);if(!j)throw Error('Подготовка не найдена.');reconcile(j);return structuredClone(j);};
  function event(j,phase,message){if(j.phase===phase&&j.message===message)return;j.phase=phase;j.message=message;j.log.push({at:new Date(now()).toISOString(),phase,message});if(j.log.length>200)j.log.shift();}
@@ -13,11 +13,13 @@ export function createPreparation({status,launch,copies,edtRegistrar,storage,upd
  function redact(s,secret){s=String(s||'Неизвестная ошибка');return secret?s.split(secret).join('[скрыто]'):s;}
  async function waitJob(j,key,initial,getter,secret=''){
   let r=initial;j.child={step:key,id:r.id};(j.children??={})[key]=r.id;
+  let seen=0;const notes=()=>{for(const m of (r.notes||[]).slice(seen))event(j,key,m);seen=r.notes?.length||0;};
   while(r.state==='running'){
-   event(j,key,redact(r.message,secret));
+   notes();event(j,key,redact(r.message,secret));
    if(key==='copy'&&r.totalBytes)j.copyProgress={done:r.bytesDone,total:r.totalBytes};
    await sleep(1500);r=getter(r.id);
   }
+  notes();
   if(r.state!=='succeeded'){
    if(r.partialPath)j.partialPath=r.partialPath;
    if(r.backup)j.backup=r.backup;
@@ -104,7 +106,6 @@ export function createPreparation({status,launch,copies,edtRegistrar,storage,upd
     if(r.state==='succeeded')acceptRegistration(j,r);
    }
   if(j.needsPassword&&!stepDone(j,'edt-register')&&!password)throw Error('Введите пароль пользователя для продолжения регистрации EDT.');
-  if(j.partialPath&&!stepDone(j,'copy'))throw Error('Осталась незавершённая копия. Проверьте её вручную перед новым копированием.');
   j.state='running';delete j.finishedAt;last=id;run(j,options,password);return get(id);
   }catch(e){active=null;throw e;}
  }
@@ -113,13 +114,24 @@ export function createPreparation({status,launch,copies,edtRegistrar,storage,upd
   j.target.name=reg.name||j.target.name;j.needsPassword=false;
   done(j,'edt-register','База «'+j.target.name+'» подключена к EDT.');
  }
+ // Перед записью в список баз закрываем окно запуска 1С и убираем лишние записи с тем же путём.
+ async function clearLauncher(j,options,current,plan){
+  if(!plan||(plan.kind!=='replace'&&!plan.extra))return plan;
+  for(const p of await closeLauncher())event(j,'edt-register',(p.closed?'Закрыли окно запуска 1С: ':'Не удалось закрыть окно запуска 1С: ')+p.name+'.');
+  plan=await edtRegistrar.preflight(options,current);
+  if(!plan.extra)return plan;
+  const {backup}=await launcher.removeEntries({destination:options.destination,entries:plan.extra});
+  event(j,'edt-register','Из списка баз убраны лишние записи с тем же путём: '+plan.extra.map(r=>'«'+r.name+'»').join(', ')+'. Копия списка: '+backup);
+  return edtRegistrar.preflight(options,current);
+ }
  function run(j,options,password){
   void(async()=>{
    try{
     if(!stepDone(j,'edt'))begin(j,'edt','Проверка параметров, источника и EDT…');
-    if(!stepDone(j,'copy'))await copies.preview({...options,replaceExisting:true,discardExisting:true});
+    const copyInput={...options,replaceExisting:true,discardExisting:true,force:true};
+    if(!stepDone(j,'copy'))await copies.preview(copyInput);
      const current=await waitForReadiness({id:options.project,status,launch,inspect:storage.inspect,sleep,now,onProgress:message=>event(j,'edt',message)});
-     const plan=!stepDone(j,'edt-register')?await edtRegistrar.preflight?.(options,current):undefined;
+     let plan=!stepDone(j,'edt-register')?await edtRegistrar.preflight?.(options,current):undefined;
      if(plan){
       j.launcherSource=plan.kind;
       j.target.name=plan.entry?.name||options.name;
@@ -128,11 +140,12 @@ export function createPreparation({status,launch,copies,edtRegistrar,storage,upd
     if(!stepDone(j,'edt'))done(j,'edt','EDT и StorageBridge готовы.');
     if(!stepDone(j,'copy')){
     begin(j,'copy','Копирование исходной папки…');
-    await copyLock(async()=>{const result=await waitJob(j,'copy',await copies.start({...options,replaceExisting:true,discardExisting:true}),copies.get);if(result.backup){j.copyBackup=result.backup;event(j,'copy','Предыдущая копия сохранена: '+result.backup);}});
+    await copyLock(async()=>{const result=await waitJob(j,'copy',await copies.start(copyInput),copies.get);if(result.backup){j.copyBackup=result.backup;event(j,'copy','Предыдущая копия сохранена: '+result.backup);}});
     done(j,'copy','Копия базы проверена.');}
     if(!stepDone(j,'launcher'))await registrationLock(async()=>{
     if(!stepDone(j,'edt-register')){
     begin(j,'edt-register','Подключение локальной базы к EDT…');
+     plan=await clearLauncher(j,options,current,plan);
      const regInput={...options,password};let reg;
      try{reg=await edtRegistrar.start(regInput,plan);}finally{delete regInput.password;password='';}
      reg=await waitJob(j,'edt-register',reg,edtRegistrar.get);

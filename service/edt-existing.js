@@ -35,7 +35,7 @@ export function createOtherProjectGuard({projects,status,tcpOpen,same,call}){
    if(p.id===current.project.id||!await tcpOpen(p))continue;
    const s=await status(p.id);
    if(!s.mcp?.workspace||!same(s.mcp.workspace,p.workspace))
-    throw Error('Не удалось подтвердить рабочую область доступного EDT для проекта «'+p.project+'». Список запуска не изменён.');
+    continue; // Этот EDT ещё не готов отвечать; как и закрытый, подготовку не останавливает.
    await check(p,p.project,entry);
   }
  };
@@ -43,22 +43,27 @@ export function createOtherProjectGuard({projects,status,tcpOpen,same,call}){
 
 export async function inspectExisting({destination,current,readRecords,call,checkOtherProjects}){
  const records=await readRecords(),matches=entriesAt(records,destination);
- if(matches.length>1)throw Error('Один путь указан в нескольких записях списка запуска: '+matches.map(r=>'«'+r.name+'»').join(', ')+'. Список запуска не изменён.');
  if(!matches.length)return {kind:'new'};
- const entry=matches[0],id=entry.fields.ID;
+ const apps=await readApplications(call,current.project.project);
+ // Из нескольких записей с одним путём оставляем привязанную к проекту, иначе лежащую в группе.
+ const linked=matches.filter(r=>apps.applications.some(a=>usesEntry(a,r.fields.ID)));
+ if(linked.length>1)throw Error('К проекту привязано несколько записей с одним путём: '+linked.map(r=>'«'+r.name+'»').join(', ')+'. Список запуска не изменён.');
+ const entry=linked[0]||matches.find(r=>(r.fields.Folder||'/')!=='/')||matches[0],id=entry.fields.ID;
+ const extra=matches.filter(r=>r!==entry);
+ for(const r of extra)await checkOtherProjects(current,r);
+ const more=extra.length?{extra}:{};
  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id||'')||records.filter(r=>sameId(r.fields.ID,id)).length!==1)
   throw Error('Не удалось однозначно определить ID записи «'+entry.name+'». Список запуска не изменён.');
- const apps=await readApplications(call,current.project.project);
  const bound=apps.applications.filter(a=>usesEntry(a,id));
  if(bound.length>1)throw Error('Несколько приложений EDT используют запись «'+entry.name+'». Список запуска не изменён.');
  if(bound.length===1){
   if(apps.inheritedFromProject)throw Error('Запись «'+entry.name+'» используется проектом «'+apps.inheritedFromProject+'». Список запуска не изменён.');
   if(bound[0].type!==infobaseType)throw Error('Запись «'+entry.name+'» используется приложением EDT другого типа. Список запуска не изменён.');
   if(typeof bound[0].id!=='string'||!bound[0].id)throw Error('EDT не подтвердил идентификатор приложения для «'+entry.name+'».');
-  return {kind:'reuse',entry,applicationId:bound[0].id};
+  return {kind:'reuse',entry,applicationId:bound[0].id,...more};
  }
  await checkOtherProjects(current,entry);
- return {kind:'replace',entry};
+ return {kind:'replace',entry,...more};
 }
 
 export const samePlan=isDeepStrictEqual;

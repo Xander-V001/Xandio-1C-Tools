@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {closeBase} from './close-1c.js';
 const win=path.win32;
 export function suggestPaths({project,type,number},config={projects:[]}){
  const p=config.projects.find(p=>p.id===project),root=type==='issue'?p?.issueRoot:type==='proposal'?p?.proposalRoot:null;
@@ -19,11 +20,13 @@ function abs(p,label){
 const lower=p=>win.normalize(p).replace(/[\\]+$/,'').toLowerCase();
 const inside=(a,b)=>lower(a)===lower(b)||lower(a).startsWith(lower(b)+'\\');
 async function exists(p){try{await fs.lstat(p);return true}catch(e){if(e.code==='ENOENT')return false;throw e;}}
-async function inspectTree(root){
+const isLock=n=>/^(?:1cv8.*\.1cl(?:\.cfl)?|1cv8.*\.cfl)$/i.test(n);
+async function inspectTree(root,skipLocks=false){
  const files=[],dirs=[];let bytes=0;
  async function walk(rel){
   const entries=await fs.readdir(path.join(root,rel),{withFileTypes:true});
   for(const entry of entries){
+   if(skipLocks&&isLock(entry.name))continue;
    const item=path.join(rel,entry.name),full=path.join(root,item);
    const s=await fs.lstat(full);
    if(s.isSymbolicLink())throw Error('Ссылки и точки соединения не поддерживаются: '+item);
@@ -35,14 +38,32 @@ async function inspectTree(root){
  await walk('');
  return {files,dirs,bytes};
 }
-export function createCopyManager({suggest=suggestPaths}={}){
+export function createCopyManager({suggest=suggestPaths,release=closeBase,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  const jobs=new Map(), reserved=new Set();
- async function checkReplaceable(destination){
+ async function checkReplaceable(destination,force){
   const d=await fs.lstat(destination);
   if(!d.isDirectory()||d.isSymbolicLink())throw Error('Назначение не является обычной папкой базы.');
+  if(force)return;
   const names=await fs.readdir(destination);
   if(!names.some(n=>n.toLowerCase()==='1cv8.1cd'))throw Error('В существующей папке нет базы 1С.');
-  if(names.some(n=>/^(?:1cv8.*\.1cl(?:\.cfl)?|1cv8.*\.cfl)$/i.test(n)))throw Error('Закройте существующую базу перед повторным копированием.');
+  if(names.some(isLock))throw Error('Закройте существующую базу перед повторным копированием.');
+ }
+ // Подготовка: базу, открытую в 1С, закрываем и заменяем.
+ async function moveAway(j,from,to,force){
+  let left=[];
+  for(let attempt=1;;attempt++){
+   try{return await fs.rename(from,to);}
+   catch(e){
+    if(!force||!['EBUSY','EPERM','EACCES'].includes(e.code))throw e;
+    if(attempt>10)throw Error('Не удалось заменить базу: папка занята. '+(left.length?'Её держит: '+left.join(', ')+'.':'Кто её держит, Windows не сообщила.')+' '+from);
+   }
+   try{
+    const found=await release(from);
+    for(const p of found)if(p.closed)j.notes.push('База была открыта, закрыли: '+p.name+'.');
+    left=found.filter(p=>!p.closed).map(p=>p.name);
+   }catch(e){j.notes.push('Не удалось узнать, кто держит базу: '+e.message.slice(0,300));}
+   await sleep(1000);
+  }
  }
  async function preview(input){
   const source=abs(input.source,'Источник'),destination=abs(input.destination,'Назначение');
@@ -55,15 +76,14 @@ export function createCopyManager({suggest=suggestPaths}={}){
   if(inside(realS,realD)||inside(realD,realS))throw Error('Фактические пути совпадают или вложены друг в друга.');
   if(await exists(destination)){
    if(input.replaceExisting!==true)throw Error('Папка назначения уже существует. Выберите другой путь: '+destination);
-   await checkReplaceable(destination);
+   await checkReplaceable(destination,input.force);
   }
   const names=await fs.readdir(source);
   const base=names.find(n=>n.toLowerCase()==='1cv8.1cd');
   if(!base)throw Error('В исходной папке нет 1Cv8.1CD. Укажите папку с файловой базой.');
   const bs=await fs.lstat(win.join(source,base));
   if(!bs.isFile()||bs.isSymbolicLink()||bs.size===0)throw Error('Файл 1Cv8.1CD отсутствует, пуст или является ссылкой.');
-  const locks=names.filter(n=>/^(?:1cv8.*\.1cl(?:\.cfl)?|1cv8.*\.cfl)$/i.test(n));
-  if(locks.length)throw Error('В источнике найдены файлы блокировки 1С. Используйте закрытую архивную базу; исходник не изменялся.');
+  if(!input.force&&names.some(isLock))throw Error('В источнике найдены файлы блокировки 1С. Используйте закрытую архивную базу; исходник не изменялся.');
   return {source,destination,base,baseBytes:bs.size,baseMtime:bs.mtimeMs,sourceClosedRequired:true};
  }
  async function start(input){
@@ -72,12 +92,12 @@ export function createCopyManager({suggest=suggestPaths}={}){
   if(reserved.has(key))throw Error('Копирование в эту папку уже выполняется.');
   if([...jobs.values()].some(j=>j.state==='running'))throw Error('Уже выполняется другая операция копирования.');
   reserved.add(key);
-  const id=randomUUID(),j={id,state:'running',phase:'scan',source:p.source,destination:p.destination,filesDone:0,totalFiles:null,bytesDone:0,totalBytes:null,message:'Проверка содержимого исходной папки…'};
+  const id=randomUUID(),j={id,state:'running',phase:'scan',source:p.source,destination:p.destination,filesDone:0,totalFiles:null,bytesDone:0,totalBytes:null,message:'Проверка содержимого исходной папки…',notes:[]};
   jobs.set(id,j);
   void (async()=>{
    let staging=null;
    try{
-    const tree=await inspectTree(p.source);
+    const tree=await inspectTree(p.source,input.force);
     const b=tree.files.find(f=>f.rel.toLowerCase()===p.base.toLowerCase());
     if(!b||b.size!==p.baseBytes||b.mtime!==p.baseMtime)throw Error('Исходная база изменилась во время проверки.');
     j.totalFiles=tree.files.length;j.totalBytes=tree.bytes;
@@ -97,19 +117,24 @@ export function createCopyManager({suggest=suggestPaths}={}){
      j.filesDone++;j.bytesDone+=f.size;
     }
     j.phase='verify';j.message='Проверка исходника и назначения…';
-    const end=await inspectTree(p.source), initial=new Map(tree.files.map(f=>[f.rel,f]));
+    const end=await inspectTree(p.source,input.force), initial=new Map(tree.files.map(f=>[f.rel,f]));
     if(end.files.length!==tree.files.length||end.dirs.length!==tree.dirs.length||end.dirs.some(d=>!tree.dirs.includes(d))||end.files.some(f=>{const x=initial.get(f.rel);return !x||x.size!==f.size||x.mtime!==f.mtime}))throw Error('Содержимое источника изменилось во время копирования.');
     let previous=null;
     if(await exists(p.destination)){
      if(input.replaceExisting!==true)throw Error('Папка назначения появилась во время копирования.');
-     await checkReplaceable(p.destination);
+     await checkReplaceable(p.destination,input.force);
      previous=p.destination+'.backup-'+id;
-     await fs.rename(p.destination,previous);j.backup=previous;
+     await moveAway(j,p.destination,previous,input.force);j.backup=previous;
     }
     try{await fs.rename(staging,p.destination);staging=null;}catch(e){if(previous){try{await fs.rename(previous,p.destination);delete j.backup;}catch(restoreError){throw Error(e.message+'; предыдущая база сохранена: '+previous+'; '+restoreError.message);}}throw e;}
-    if(previous&&input.discardExisting===true){await fs.rm(previous,{recursive:true,force:true});delete j.backup;}
+    if(previous&&input.discardExisting===true){
+     try{await fs.rm(previous,{recursive:true,force:true,maxRetries:5,retryDelay:500});delete j.backup;}
+     catch(e){j.notes.push('База заменена, но старую папку удалить не удалось: '+previous+' ('+e.code+').');}
+    }
     j.state='succeeded';j.phase='done';j.message='Папка скопирована. Размеры файлов проверены.';
-   }catch(e){j.state='failed';j.phase='error';j.message=e.message;if(staging&&await exists(staging).catch(()=>true))j.partialPath=staging;}
+   }catch(e){
+    if(input.force&&staging)await fs.rm(staging,{recursive:true,force:true,maxRetries:5,retryDelay:500}).catch(()=>{});
+    j.state='failed';j.phase='error';j.message=e.message;if(staging&&await exists(staging).catch(()=>true))j.partialPath=staging;}
    finally{reserved.delete(key);j.finishedAt=new Date().toISOString();}
   })();
   return {...j};

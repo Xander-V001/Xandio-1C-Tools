@@ -43,8 +43,9 @@ async function fixture(t,{records='one',bound=false,usedBy,wrongPreview,changedA
    return ok({project:args.projectName,applications:usedBy===args.projectName?[app()]:[]});
   }
  });
+ const launcher=createRegistrar({file,isClosed:async()=>true});
  const edtRegistrar=createEdtRegistrar({
-  status,checkOtherProjects,readRecords:read,launcher:createRegistrar({file,isClosed:async()=>true}),
+  status,checkOtherProjects,readRecords:read,launcher,
   backup:async()=>{
    trace.push('backup');await fs.copyFile(file,backup);
    if(changedDuringBackup)await write([extra,{...old,fields:{...old.fields,Version:'8.3.23.1'}}]);
@@ -79,7 +80,7 @@ async function fixture(t,{records='one',bound=false,usedBy,wrongPreview,changedA
   }
  });
  const m=createPreparation({
-  status,edtRegistrar,sleep:async()=>new Promise(r=>setTimeout(r,1)),
+  status,edtRegistrar,launcher,closeLauncher:async()=>{trace.push('close-launcher');return [];},sleep:async()=>new Promise(r=>setTimeout(r,1)),
   copies:{preview:async()=>{},start:async()=>{trace.push('copy');return {id:'copy',state:'succeeded'};},get:()=>{}},
   confirmLauncher:async x=>{trace.push(`launcher:${x.name}`);return confirmLauncherRegistration(x,{readRecords:read});},
   storage:{inspect:async()=>{},start:async()=>({id:'store',state:'succeeded'}),get:()=>{}},
@@ -107,16 +108,19 @@ test('unbound entry: preview, backup, delete only registration and preserve old 
  const f=await fixture(t),j=await f.start(),trace=f.trace.filter(x=>!x.startsWith('ownership:'));
  assert.equal(j.state,'succeeded',j.message);
  assert.equal(j.target.name,oldName);assert.equal(j.registrationId,newId);
- assert.deepEqual(trace,['copy','preview','backup','delete',`create:${oldName}`,`configured:${oldName}`,`launcher:${oldName}`]);
+ assert.deepEqual(trace,['copy','close-launcher','preview','backup','delete',`create:${oldName}`,`configured:${oldName}`,`launcher:${oldName}`]);
  assert(f.trace.indexOf('ownership:SiblingFixture')<f.trace.indexOf('copy'));
  assert(f.trace.indexOf('ownership:RemoteFixture')<f.trace.indexOf('copy'));
  assert.deepEqual(await f.read(),[f.extra,{name:oldName,fields:{...f.old.fields,ID:newId}}]);
 });
 
-test('ambiguous launcher path stops before copying and names both entries',async t=>{
- const f=await fixture(t,{records:'two'}),j=await f.start();
- assert.equal(j.state,'failed');assert.match(j.message,/Учебная база.*Вторая копия записи/);
- assert.deepEqual(f.trace,[]);
+for(const bound of [true,false])test(`extra entries with the same path are removed after copying, one is kept (bound: ${bound})`,async t=>{
+ const f=await fixture(t,{records:'two',bound}),j=await f.start();
+ assert.equal(j.state,'succeeded',j.message);assert.equal(j.target.name,oldName);
+ assert(f.trace.indexOf('copy')<f.trace.indexOf('close-launcher'));
+ assert.deepEqual(await f.read(),[f.extra,{name:oldName,fields:{...f.old.fields,ID:bound?oldId:newId}}]);
+ const line=j.log.find(e=>/лишние записи.*Вторая копия записи/.test(e.message)).message;
+ assert.equal(parse(await fs.readFile(line.split('Копия списка: ')[1])).records.length,3);
 });
 
 for(const usedBy of ['SiblingFixture','RemoteFixture'])test(`entry used by ${usedBy} stops before copying`,async t=>{
