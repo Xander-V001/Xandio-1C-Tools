@@ -161,8 +161,10 @@ export function createPreparation({status,launch,copies,edtRegistrar,storage,upd
     j.revision=receive.after?.reviewedRevision;j.commits=receive.commits||[];
     done(j,'storage','Получение подтверждено. Ревизия: '+(j.revision??'—'));}
     if(!stepDone(j,'update')){
-    begin(j,'update','Обновление выбранной информационной базы…');
-    const result=await waitJob(j,'update',await resumeChild(j,'update',updates,async()=>{const preview=await updates.preview({project:options.project,destination:options.destination,fullUpdate:options.fullUpdate});
+    // EDT помнит состав прежней базы. При старой привязке к новой копии «только изменения» падают на её расширениях.
+    const fullUpdate=options.fullUpdate||j.launcherSource==='reuse';
+    begin(j,'update',fullUpdate?'Полное обновление выбранной информационной базы…':'Обновление выбранной информационной базы…');
+    const result=await waitJob(j,'update',await resumeChild(j,'update',updates,async()=>{const preview=await updates.preview({project:options.project,destination:options.destination,fullUpdate});
     if(preview.target.applicationId!==j.applicationId)throw Error('Обновление не относится к только что зарегистрированному приложению.');return updates.start(preview.id);}),updates.get);
     if(result.stateAfter!=='UPDATED')throw Error('EDT не подтвердил готовность базы.');
     done(j,'update','Конфигурация базы обновлена (UPDATED).');}

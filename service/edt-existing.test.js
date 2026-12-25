@@ -34,7 +34,7 @@ async function fixture(t,{records='one',bound=false,usedBy,wrongPreview,changedA
  const home={id:input.project,project:'MainFixture',workspace:'X:\\Fixture\\Main'};
  const other={id:'salary50',project:'RemoteFixture',workspace:'X:\\Fixture\\Other'};
  const current={ready:true,project:home,mcp:{workspace:home.workspace,projects:[config(home.project),config('SiblingFixture'),{name:'NotConfig',edtProject:false}]}};
- const trace=[];let creates=0,created=false;
+ const trace=[],updateModes=[];let creates=0,created=false;
  const status=async id=>id===home.id?current:{ready:true,project:other,mcp:{workspace:other.workspace}};
  const checkOtherProjects=createOtherProjectGuard({
   projects:[home,other],status,tcpOpen:async()=>true,same:(a,b)=>a===b,
@@ -84,9 +84,9 @@ async function fixture(t,{records='one',bound=false,usedBy,wrongPreview,changedA
   copies:{preview:async()=>{},start:async()=>{trace.push('copy');return {id:'copy',state:'succeeded'};},get:()=>{}},
   confirmLauncher:async x=>{trace.push(`launcher:${x.name}`);return confirmLauncherRegistration(x,{readRecords:read});},
   storage:{inspect:async()=>{},start:async()=>({id:'store',state:'succeeded'}),get:()=>{}},
-  updates:{preview:async()=>({id:'up',target:{applicationId:bound?oldId:appId}}),start:async()=>({state:'succeeded',stateAfter:'UPDATED'})}
+  updates:{preview:async x=>{updateModes.push(x.fullUpdate);return {id:'up',target:{applicationId:bound?oldId:appId}};},start:async()=>({state:'succeeded',stateAfter:'UPDATED'})}
  });
- return {m,input,trace,read,write,old,extra,start:async()=>wait(m,await m.start(input)),resume:async j=>wait(m,await m.resume(j.id))};
+ return {m,input,trace,updateModes,read,write,old,extra,start:async()=>wait(m,await m.start(input)),resume:async j=>wait(m,await m.resume(j.id))};
 }
 
 test('no launcher entry: regular registration uses the panel name',async t=>{
@@ -101,6 +101,7 @@ test('bound entry: reuse exact ID, name and group without changing the launcher'
  assert.equal(j.target.name,oldName);assert.equal(j.applicationId,oldId);
  assert.deepEqual(f.trace,['copy',`configured:${oldName}`,`launcher:${oldName}`]);
  assert.deepEqual(await f.read(),[f.extra,f.old]);
+ assert.deepEqual(f.updateModes,[true]); // EDT still remembers the replaced base
  assert(j.log.some(e=>e.message.includes(`Найдена запись списка запуска «${oldName}»`)));
 });
 
@@ -108,6 +109,7 @@ test('unbound entry: preview, backup, delete only registration and preserve old 
  const f=await fixture(t),j=await f.start(),trace=f.trace.filter(x=>!x.startsWith('ownership:'));
  assert.equal(j.state,'succeeded',j.message);
  assert.equal(j.target.name,oldName);assert.equal(j.registrationId,newId);
+ assert.deepEqual(f.updateModes,[false]); // a new registration has no old state
  assert.deepEqual(trace,['copy','close-launcher','preview','backup','delete',`create:${oldName}`,`configured:${oldName}`,`launcher:${oldName}`]);
  assert(f.trace.indexOf('ownership:SiblingFixture')<f.trace.indexOf('copy'));
  assert(f.trace.indexOf('ownership:RemoteFixture')<f.trace.indexOf('copy'));
